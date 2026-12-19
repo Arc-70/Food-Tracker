@@ -51,10 +51,26 @@ export function scaleNutrients(per100g, grams) {
   return out;
 }
 
-export function entryFromFood(food, grams, serving = null) {
+// Time of day an entry was eaten, 'HH:MM' local. Entries from before times
+// were stored fall back to when they were logged (if that was the same day).
+export function clockNow() {
+  const d = new Date();
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
+export function entryHour(e, date) {
+  if (e.source === 'import') return null;
+  if (e.time) return parseInt(e.time, 10);
+  const d = new Date(e.created_at);
+  const local = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  return local === date ? d.getHours() : null;
+}
+
+export function entryFromFood(food, grams, serving = null, time = clockNow()) {
   const t = nowIso();
   return {
     id: newId(),
+    time,
     food_id: food.id,
     name: food.name,
     brand: food.brand || '',
@@ -74,16 +90,16 @@ export function reamount(entry, grams, serving = null) {
   return { ...entry, grams, serving, nutrients: scaleNutrients(entry.per100g, grams), updated_at: nowIso() };
 }
 
-export function quickEntry(name, nutrients) {
+export function quickEntry(name, nutrients, time = clockNow()) {
   const t = nowIso();
   const n = {};
   for (const k of NUTRIENT_KEYS) n[k] = nutrients[k] ?? null;
-  return { id: newId(), food_id: null, name: name || 'Quick add', brand: '', grams: null, serving: null, nutrients: n, source: 'quick', created_at: t, updated_at: t, deleted: false };
+  return { id: newId(), time, food_id: null, name: name || 'Quick add', brand: '', grams: null, serving: null, nutrients: n, source: 'quick', created_at: t, updated_at: t, deleted: false };
 }
 
 export function liveEntries(day) {
   return Object.values(day?.entries || {}).filter(e => !e.deleted)
-    .sort((a, b) => a.created_at.localeCompare(b.created_at));
+    .sort((a, b) => (a.time || '').localeCompare(b.time || '') || a.created_at.localeCompare(b.created_at));
 }
 
 export function dayTotals(day) {

@@ -5,7 +5,7 @@ import * as db from './store.js';
 import { state, scheduleSync, updateStatusUI } from './ctx.js';
 import { $, $$, esc, toast, freshView, niceDate, kcal, round, inputVal, navGuard } from './ui.js';
 import {
-  monthOf, getDay, liveEntries, dayTotals, entryFromFood, quickEntry, reamount, nowIso, weightWarning,
+  monthOf, getDay, liveEntries, dayTotals, entryFromFood, quickEntry, reamount, nowIso, weightWarning, entryHour, clockNow,
 } from './diary.js';
 import { computeExpenditure, suspiciousDays, recentAverage } from './insights.js';
 import { addDays, localToday, ACTIVITY, trendWeights } from './expenditure.js';
@@ -19,9 +19,9 @@ import { importMacroFactor } from './mfimport.js';
 const GOAL_KEYS = ['energy_kcal', 'protein_g', 'fat_g', 'carbs_g', 'fiber_g', 'sodium_mg'];
 const num = v => { const n = parseFloat(String(v ?? '').replace(',', '.')); return Number.isFinite(n) ? n : null; };
 
-async function profileDoc() { return (await db.getDoc('profile')) || { profile: {}, goals: {}, expenditure_start: null }; }
+export async function profileDoc() { return (await db.getDoc('profile')) || { profile: {}, goals: {}, expenditure_start: null }; }
 
-async function expenditureNow() {
+export async function expenditureNow() {
   const months = await db.allMonths();
   const doc = await profileDoc();
   return { result: computeExpenditure(months, doc), months, doc };
@@ -37,84 +37,155 @@ function fmtAmount(e) {
 // Day screen
 // ---------------------------------------------------------------------------
 
+const HOUR_LABEL = h => `${h % 12 || 12} ${h < 12 ? 'AM' : 'PM'}`;
+const weekStart = date => { const d = new Date(`${date}T12:00:00`); return addDays(date, -((d.getDay() + 6) % 7)); };
+const WD = ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'];
+
+// Ring showing calories eaten against the target.
+function ring(frac, color = 'var(--c-kcal)') {
+  const r = 17; const c = 2 * Math.PI * r;
+  const f = Math.max(0, Math.min(1, frac || 0));
+  return `<svg class="ring" viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="20" r="${r}" class="ring-bg"/>${f ? `<circle cx="20" cy="20" r="${r}" stroke="${color}" stroke-dasharray="${(c * f).toFixed(1)} ${c.toFixed(1)}" transform="rotate(-90 20 20)"/>` : ''}</svg>`;
+}
+
+export async function daysData(dates) {
+  const byMonth = new Map();
+  for (const d of dates) if (!byMonth.has(monthOf(d))) byMonth.set(monthOf(d), await db.getMonth(monthOf(d)));
+  return dates.map(d => ({ date: d, day: getDay(byMonth.get(monthOf(d)), d) }));
+}
+
+export const MACROS = [
+  { key: 'energy_kcal', short: '', unit: 'kcal', color: 'var(--c-kcal)', label: 'Calories' },
+  { key: 'protein_g', short: 'P', unit: 'g', color: 'var(--c-pro)', label: 'Protein' },
+  { key: 'fat_g', short: 'F', unit: 'g', color: 'var(--c-fat)', label: 'Fat' },
+  { key: 'carbs_g', short: 'C', unit: 'g', color: 'var(--c-carb)', label: 'Carbs' },
+];
+
 export async function renderDay(date = localToday()) {
   const stale = navGuard();
   const today = localToday();
-  const month = await db.getMonth(monthOf(date));
-  const day = getDay(month, date);
-  const { result, doc } = await expenditureNow();
+  const start = weekStart(date);
+  const week = await daysData(Array.from({ length: 7 }, (_, i) => addDays(start, i)));
+  const day = week.find(w => w.date === date).day;
+  const doc = await profileDoc();
   const goals = doc.goals || {};
-  const entries = liveEntries(day);
-  const { totals, missing } = dayTotals(day);
-  const exp = result.series?.find(r => r.date === date)?.expenditure;
-  const target = goals.energy_kcal || null;
   if (stale()) return;
   const root = freshView();
-
-  const bar = key => {
-    const n = NUTRIENT_BY_KEY[key];
-    const v = totals[key];
-    const g = goals[key];
-    const pct = g ? Math.min(100, (v / g) * 100) : 0;
-    const isLimit = key === 'sodium_mg';
-    const over = g && v > g;
-    return `<div class="goal-row">
-      <div class="goal-head"><span>${n.label}</span><span><b>${n.unit === 'mg' ? kcal(v) : round(v, 1)}</b>${g ? ` / ${n.unit === 'mg' ? kcal(g) : g} ${n.unit}` : ` ${n.unit}`}${isLimit && g ? ' limit' : ''}${missing.has(key) && entries.length ? ' <span class="muted tiny">(some foods lack this)</span>' : ''}</span></div>
-      ${g ? `<div class="meter ${over && isLimit ? 'over' : ''}"><span style="width:${pct}%"></span></div>` : ''}
-    </div>`;
-  };
-
+  const entries = liveEntries(day);
+  const { totals, missing } = dayTotals(day);
   const weight = day.weight?.kg ?? null;
+
+  const byHour = new Map();
+  const loose = [];
+  for (const e of entries) {
+    const h = entryHour(e, date);
+    if (h === null || Number.isNaN(h)) loose.push(e);
+    else { if (!byHour.has(h)) byHour.set(h, []); byHour.get(h).push(e); }
+  }
+  const hours = [];
+  for (let h = 0; h < 24; h++) if (h >= 6 || byHour.has(h)) hours.push(h);
+
+  const entryRow = e => `
+    <a class="tl-entry" href="#/entry/${date}/${encodeURIComponent(e.id)}">
+      <div class="grow"><div class="tl-name">${esc(e.name)}</div>
+        <div class="muted tiny">${fmtAmount(e)}${e.time ? ` · ${esc(e.time)}` : ''}</div>
+        <div class="pfc tiny"><span style="--c:var(--c-pro)">P ${round(e.nutrients.protein_g, 1) ?? '—'}</span><span style="--c:var(--c-fat)">F ${round(e.nutrients.fat_g, 1) ?? '—'}</span><span style="--c:var(--c-carb)">C ${round(e.nutrients.carbs_g, 1) ?? '—'}</span></div></div>
+      <div class="entry-kcal">${kcal(e.nutrients.energy_kcal)}<div class="muted tiny">kcal</div></div>
+    </a>`;
+
   root.innerHTML = `
-    <div class="day-nav">
-      <a class="btn small" href="#/day/${addDays(date, -1)}" aria-label="Previous day">‹</a>
+    <header class="page-head">
       <h1>${date === today ? 'Today' : esc(niceDate(date))}</h1>
-      ${date < today ? `<a class="btn small" href="#/day/${addDays(date, 1)}" aria-label="Next day">›</a>` : '<span class="btn small ghost"></span>'}
+      <div class="row gap">
+        ${date !== today ? `<a class="icon-btn" href="#/today" aria-label="Go to today">Today</a>` : ''}
+        <label class="icon-btn" aria-label="Pick a date"><svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/></svg><input type="date" id="pick-date" value="${date}" max="${today}"></label>
+      </div>
+    </header>
+
+    <div class="week-strip">
+      <a class="week-arrow" href="#/day/${addDays(start, -7)}" aria-label="Previous week">‹</a>
+      ${week.map(({ date: d, day: wd }, i) => {
+        const t = dayTotals(wd).totals.energy_kcal;
+        const future = d > today;
+        return `<a class="wday ${d === date ? 'on' : ''} ${d === today ? 'today' : ''} ${future ? 'future' : ''}" ${future ? '' : `href="#/day/${d}"`}>
+          ${ring(goals.energy_kcal ? t / goals.energy_kcal : 0)}
+          <span class="wday-n">${Number(d.slice(8))}</span><span class="wday-w">${WD[i]}</span>
+          ${liveEntries(wd).length ? '<i class="dot"></i>' : ''}
+        </a>`;
+      }).join('')}
+      ${addDays(start, 7) <= today ? `<a class="week-arrow" href="#/day/${addDays(start, 7)}" aria-label="Next week">›</a>` : '<span class="week-arrow"></span>'}
     </div>
 
-    <section class="card">
-      <div class="kcal-head">
-        <div><div class="big">${kcal(totals.energy_kcal)}</div><div class="muted small">kcal eaten</div></div>
-        ${target ? `<div class="right"><div class="big">${kcal(Math.abs(target - totals.energy_kcal))}</div><div class="muted small">${totals.energy_kcal > target ? 'over' : 'left of'} ${kcal(target)}</div></div>` : ''}
-      </div>
-      ${target ? `<div class="meter big-meter"><span style="width:${Math.min(100, (totals.energy_kcal / target) * 100)}%"></span></div>` : ''}
-      ${exp ? `<p class="muted small">Expenditure: ${kcal(exp)} kcal/day</p>` : ''}
-      ${GOAL_KEYS.slice(1).map(bar).join('')}
-      ${!target ? '<p class="muted small">Set calorie and macro targets in <a href="#/settings">Settings</a>.</p>' : ''}
-    </section>
+    <div class="macro-sum">
+      ${MACROS.map(m => {
+        const v = totals[m.key]; const g = goals[m.key];
+        return `<div><div class="ms-val">${m.short ? `<b style="color:${m.color}">${m.short}</b> ` : '<span class="flame" style="color:var(--c-kcal)">kcal</span> '}${m.unit === 'kcal' ? kcal(v) : round(v, 0)}${g ? `<span class="muted"> / ${m.unit === 'kcal' ? kcal(g) : g}</span>` : ''}</div>
+          <div class="meter thin"><span style="width:${g ? Math.min(100, (v / g) * 100) : 0}%;background:${m.color}"></span></div></div>`;
+      }).join('')}
+    </div>
+    ${!goals.energy_kcal ? '<p class="muted small center">Set your targets in <a href="#/strategy">Strategy</a>.</p>' : ''}
 
-    <section class="card">
-      <h2>Weigh-in</h2>
-      <div class="row gap center-v">
-        <input id="weight" class="w-num" inputmode="decimal" value="${inputVal(weight)}" placeholder="kg" aria-label="Weight in kg">
-        <span class="muted">kg</span>
-        <button class="btn small" id="save-weight">${weight === null ? 'Save' : 'Update'}</button>
-        ${weight !== null ? '<button class="link small" id="del-weight">Remove</button>' : ''}
-      </div>
-    </section>
+    <div class="day-chips">
+      <button class="chip" id="weigh">${weight === null ? 'Weigh in' : `Weight ${weight.toFixed(1)} kg`}</button>
+      ${entries.length ? `<label class="chip check-chip"><input type="checkbox" id="partial" ${day.partial?.value ? 'checked' : ''}> Not fully logged</label>` : ''}
+    </div>
+    <p class="muted tiny fs-line">${GOAL_KEYS.slice(4).map(k => `${NUTRIENT_BY_KEY[k].label} ${NUTRIENT_BY_KEY[k].unit === 'mg' ? kcal(totals[k]) : round(totals[k], 1)}${goals[k] ? `/${goals[k]}` : ''} ${NUTRIENT_BY_KEY[k].unit}${missing.has(k) && entries.length ? '*' : ''}`).join(' · ')}</p>
 
-    <section class="card">
-      <div class="row center-v"><h2 class="grow">Food</h2><span class="muted small">${entries.length} item${entries.length === 1 ? '' : 's'}</span></div>
-      <div class="entries">
-        ${entries.map(e => `
-          <a class="entry" href="#/entry/${date}/${encodeURIComponent(e.id)}">
-            <div class="grow"><div>${esc(e.name)}${e.brand ? ` <span class="muted small">${esc(e.brand)}</span>` : ''}</div>
-              <div class="muted tiny">${fmtAmount(e)} · P ${round(e.nutrients.protein_g, 1) ?? '—'} · F ${round(e.nutrients.fat_g, 1) ?? '—'} · C ${round(e.nutrients.carbs_g, 1) ?? '—'}</div></div>
-            <div class="entry-kcal">${kcal(e.nutrients.energy_kcal)}</div>
-          </a>`).join('') || '<p class="muted">Nothing logged.</p>'}
-      </div>
-      <div class="row gap">
-        <a class="btn primary grow" href="#/add/${date}">Add food</a>
-        <a class="btn" href="#/quick/${date}">Quick add</a>
-      </div>
-    </section>
+    <div class="timeline">
+      ${loose.length ? `<div class="tl-hour"><span class="hour-pill">${loose.every(e => e.source === 'import') ? 'Day total' : 'Any time'}</span></div><div class="tl-group">${loose.map(entryRow).join('')}</div>` : ''}
+      ${hours.map(h => `
+        <div class="tl-hour"><span class="hour-pill">${HOUR_LABEL(h)}</span><a class="hour-add" href="#/add/${date}/${String(h).padStart(2, '0')}" aria-label="Add food at ${HOUR_LABEL(h)}">+</a></div>
+        ${byHour.has(h) ? `<div class="tl-group">${byHour.get(h).map(entryRow).join('')}</div>` : ''}`).join('')}
+    </div>
+    ${missing.size && entries.length ? '<p class="muted tiny">* some foods have no value for this.</p>' : ''}
 
-    ${entries.length ? `<label class="check-row card"><input type="checkbox" id="partial" ${day.partial?.value ? 'checked' : ''}>
-      <span><b>Not fully logged</b><br><span class="muted small">Leaves this day out of the expenditure estimate. Days with nothing logged are always left out.</span></span></label>` : ''}
+    <a class="search-bar" href="#/add/${date}">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/></svg>
+      <span class="grow">Search for a food</span>
+      <span class="sb-scan" id="sb-scan" aria-label="Scan barcode"><svg viewBox="0 0 24 24"><path d="M4 8V5h3M17 5h3v3M20 16v3h-3M7 19H4v-3M8 9v6M11 9v6M14 9v6M17 9v6"/></svg></span>
+    </a>
+    <dialog id="weigh-sheet" class="sheet"></dialog>
   `;
 
-  $('#save-weight').onclick = async () => {
-    const kg = num($('#weight').value);
+  $('#pick-date').onchange = e => { if (e.target.value) location.hash = `#/day/${e.target.value}`; };
+  $('#sb-scan').onclick = ev => { ev.preventDefault(); addState.scanOnOpen = true; location.hash = `#/add/${date}`; };
+  $('#weigh').onclick = () => openWeighIn(date, weight, () => renderDay(date));
+  $('#partial')?.addEventListener('change', async ev => {
+    const value = ev.target.checked;
+    await db.updateMonth(monthOf(date), m => { m.days[date].partial = { value, updated_at: nowIso() }; return m; });
+    toast(value ? 'Left out of the expenditure estimate' : 'Counted in the expenditure estimate');
+  });
+  // Start the timeline near now (or the first entry) instead of at 6 AM.
+  const focusHour = date === today ? new Date().getHours() - 1 : [...byHour.keys()][0];
+  const pill = [...document.querySelectorAll('.tl-hour')].find(el => el.querySelector('.hour-add')?.getAttribute('href')?.endsWith(`/${String(Math.max(6, focusHour ?? 6)).padStart(2, '0')}`));
+  if (pill && (focusHour ?? 0) > 8) setTimeout(() => pill.scrollIntoView({ block: 'start' }), 0);
+}
+
+// Weigh-in sheet, used from the food log, the dashboard and the + menu.
+export function openWeighIn(date, current, after) {
+  const dlg = $('#weigh-sheet') || $('#plus-sheet');
+  dlg.innerHTML = `
+    <form method="dialog">
+      <h2>Weigh-in</h2>
+      <p class="muted small">${date === localToday() ? 'Today' : esc(niceDate(date))}. Weigh yourself at the same time each day for the steadiest trend.</p>
+      <div class="row gap center-v">
+        <input id="weight" class="grow big-input" inputmode="decimal" value="${inputVal(current)}" placeholder="kg" aria-label="Weight in kg" autofocus>
+        <span class="muted">kg</span>
+      </div>
+      <div class="row gap" style="margin-top:12px">
+        ${current !== null && current !== undefined ? '<button class="btn danger-outline" value="delete" id="del-weight">Remove</button>' : ''}
+        <button class="btn" value="cancel">Cancel</button>
+        <button class="btn primary grow" value="ok" id="save-weight">Save</button>
+      </div>
+    </form>`;
+  dlg.onclose = async () => {
+    if (dlg.returnValue === 'delete') {
+      await db.updateMonth(monthOf(date), m => { (m.days[date] ||= { entries: {}, weight: null, partial: null }).weight = { kg: null, updated_at: nowIso() }; return m; });
+      after?.();
+      return;
+    }
+    if (dlg.returnValue !== 'ok') return;
+    const kg = num($('#weight', dlg).value);
     const trend = await trendBefore(date);
     const warn = weightWarning(kg, trend);
     if (warn && (!kg || kg <= 0)) { toast(warn); return; }
@@ -125,20 +196,13 @@ export async function renderDay(date = localToday()) {
       return m;
     });
     toast('Weight saved');
-    renderDay(date);
+    after?.();
   };
-  $('#del-weight')?.addEventListener('click', async () => {
-    await db.updateMonth(monthOf(date), m => { m.days[date].weight = { kg: null, updated_at: nowIso() }; return m; });
-    renderDay(date);
-  });
-  $('#partial')?.addEventListener('change', async ev => {
-    const value = ev.target.checked;
-    await db.updateMonth(monthOf(date), m => { m.days[date].partial = { value, updated_at: nowIso() }; return m; });
-    toast(value ? 'Left out of the expenditure estimate' : 'Counted in the expenditure estimate');
-  });
+  dlg.returnValue = '';
+  dlg.showModal();
 }
 
-async function trendBefore(date) {
+export async function trendBefore(date) {
   const months = await db.allMonths();
   const weights = [];
   for (const m of months) for (const [d, day] of Object.entries(m.days)) if (d < date && day.weight?.kg) weights.push([d, day.weight.kg]);
@@ -151,8 +215,15 @@ async function trendBefore(date) {
 // Adding food
 // ---------------------------------------------------------------------------
 
-let addState = { q: '', only: null };
-export function setAddQuery(q) { addState = { q, only: null }; }
+let addState = { q: '', only: null, hour: null, scanOnOpen: false };
+export function requestBarcodeScan() { addState.scanOnOpen = true; }
+export function setAddQuery(q) { addState = { q, only: null, hour: null, scanOnOpen: false }; }
+
+// Time a new entry gets: the hour picked on the food log, else now (today) or noon.
+function defaultTime(date) {
+  if (addState.hour !== null && addState.hour !== undefined) return `${String(addState.hour).padStart(2, '0')}:00`;
+  return date === localToday() ? clockNow() : '12:00';
+}
 
 async function recentFoods() {
   const months = (await db.allMonths()).slice(-2);
@@ -175,15 +246,16 @@ async function recentFoods() {
   return [...seen.values()].slice(0, 25);
 }
 
-export async function renderAdd(date) {
+export async function renderAdd(date, hour = null) {
   const stale = navGuard();
+  addState.hour = hour === null || hour === undefined ? null : Number(hour);
   const root = freshView();
   const srcs = [];
   for (const s of listSources()) srcs.push({ ...s, ok: await s.available() });
   if (stale()) return;
   root.innerHTML = `
     <a href="#/day/${date}" class="back">‹ ${date === localToday() ? 'Today' : esc(niceDate(date))}</a>
-    <h1>Add food</h1>
+    <h1>Add food${addState.hour !== null ? ` <span class="muted small">at ${defaultTime(date)}</span>` : ''}</h1>
     <input type="search" id="q" placeholder="Search foods or type a barcode" value="${esc(addState.q)}" autocomplete="off">
     <div class="chips">
       <button class="chip ${!addState.only ? 'on' : ''}" data-only="">All</button>
@@ -229,6 +301,7 @@ export async function renderAdd(date) {
   $('#barcode-btn').onclick = () => openBarcodeScanner(code => { addState.q = code; $('#q').value = code; run(); });
   $$('[data-only]').forEach(b => { b.onclick = () => { addState.only = b.dataset.only || null; renderAdd(date); }; });
   run({ open: false }); // coming back to this screen shouldn't pop a food open
+  if (addState.scanOnOpen) { addState.scanOnOpen = false; $('#barcode-btn').click(); }
 }
 
 // ---------------------------------------------------------------------------
@@ -344,6 +417,7 @@ function openAmount(food, date, existing = null) {
     if (i > 0) { unit = i; qty = prev.serving.qty; }
   } else if (prev?.grams) qty = prev.grams;
   else if (servings.length > 1) { unit = 1; qty = 1; }
+  let time = existing?.time || defaultTime(date);
 
   const draw = () => {
     const grams = qty * servings[unit].grams;
@@ -356,12 +430,13 @@ function openAmount(food, date, existing = null) {
         <div class="row gap">
           <input id="qty" class="w-num" inputmode="decimal" value="${inputVal(round(qty, 2))}" aria-label="Amount">
           <select id="unit" class="grow" aria-label="Unit">${servings.map((s, i) => `<option value="${i}" ${i === unit ? 'selected' : ''}>${i === 0 ? 'grams' : `${esc(s.label)} (${round(s.grams, 1)} g)`}</option>`).join('')}</select>
+          <input id="time" type="time" class="w-time" value="${esc(time)}" aria-label="Time eaten">
         </div>
         <div class="amount-preview">
-          <div><b>${kcal(at('energy_kcal'))}</b><span>kcal</span></div>
-          <div><b>${round(at('protein_g'), 1) ?? '—'}</b><span>protein</span></div>
-          <div><b>${round(at('fat_g'), 1) ?? '—'}</b><span>fat</span></div>
-          <div><b>${round(at('carbs_g'), 1) ?? '—'}</b><span>carbs</span></div>
+          <div style="--c:var(--c-kcal)"><b>${kcal(at('energy_kcal'))}</b><span>kcal</span></div>
+          <div style="--c:var(--c-pro)"><b>${round(at('protein_g'), 1) ?? '—'}</b><span>protein</span></div>
+          <div style="--c:var(--c-fat)"><b>${round(at('fat_g'), 1) ?? '—'}</b><span>fat</span></div>
+          <div style="--c:var(--c-carb)"><b>${round(at('carbs_g'), 1) ?? '—'}</b><span>carbs</span></div>
           <div><b>${round(at('fiber_g'), 1) ?? '—'}</b><span>fiber</span></div>
           <div><b>${kcal(at('sodium_mg'))}</b><span>sodium mg</span></div>
         </div>
@@ -374,6 +449,7 @@ function openAmount(food, date, existing = null) {
         </div>
       </form>`;
     $('#qty', dlg).oninput = e => { qty = num(e.target.value) || 0; const pos = e.target.selectionStart; draw(); const q = $('#qty', dlg); q.focus(); q.setSelectionRange(pos, pos); };
+    $('#time', dlg).oninput = e => { time = e.target.value || time; };
     $('#unit', dlg).onchange = e => { const g = qty * servings[unit].grams; unit = +e.target.value; qty = unit === 0 ? round(g, 1) : 1; draw(); };
   };
   draw();
@@ -384,8 +460,8 @@ function openAmount(food, date, existing = null) {
     if (action === 'ok' && grams > 0) {
       await db.updateMonth(monthOf(date), m => {
         const d = (m.days[date] ||= { entries: {}, weight: null, partial: null });
-        const e = existing ? reamount(existing, grams, serving)
-          : entryFromFood({ id: food.source === 'mine' ? food.id : (food.id ? `${food.source}:${food.id}` : null), name: food.name, brand: food.brand, per100g: food.per100g, source: food.source }, grams, serving);
+        const e = existing ? { ...reamount(existing, grams, serving), time }
+          : entryFromFood({ id: food.source === 'mine' ? food.id : (food.id ? `${food.source}:${food.id}` : null), name: food.name, brand: food.brand, per100g: food.per100g, source: food.source }, grams, serving, time);
         d.entries[e.id] = e;
         return m;
       });
@@ -444,7 +520,10 @@ export async function renderQuick(date, existing = null) {
     <a href="#/day/${date}" class="back">‹ ${date === localToday() ? 'Today' : esc(niceDate(date))}</a>
     <h1>${existing ? 'Edit entry' : 'Quick add'}</h1>
     ${existing?.source === 'import' ? '<p class="muted small">Imported from MacroFactor as a daily total.</p>' : ''}
-    <label class="field">Name <input id="q-name" value="${esc(existing?.name || '')}" placeholder="e.g. Lunch at work"></label>
+    <div class="row gap">
+      <label class="field grow">Name <input id="q-name" value="${esc(existing?.name || '')}" placeholder="e.g. Lunch at work"></label>
+      ${existing?.source === 'import' ? '' : `<label class="field w-time">Time <input id="q-time" type="time" value="${esc(existing?.time || defaultTime(date))}"></label>`}
+    </div>
     <div class="quick-grid">
       ${GOAL_KEYS.map(k => `<label class="field">${NUTRIENT_BY_KEY[k].label} (${NUTRIENT_BY_KEY[k].unit})<input data-k="${k}" inputmode="decimal" value="${inputVal(round(n[k], 1))}"></label>`).join('')}
     </div>
@@ -460,7 +539,8 @@ export async function renderQuick(date, existing = null) {
     await db.updateMonth(monthOf(date), m => {
       const d = (m.days[date] ||= { entries: {}, weight: null, partial: null });
       const name = $('#q-name').value.trim() || 'Quick add';
-      const e = existing ? { ...existing, name, nutrients: { ...existing.nutrients, ...vals }, updated_at: nowIso() } : quickEntry(name, vals);
+      const time = $('#q-time')?.value || existing?.time || null;
+      const e = existing ? { ...existing, name, ...(time ? { time } : {}), nutrients: { ...existing.nutrients, ...vals }, updated_at: nowIso() } : quickEntry(name, vals, time || defaultTime(date));
       d.entries[e.id] = e;
       return m;
     });
@@ -576,14 +656,7 @@ export async function renderTrackerSettings(el) {
   const exp = result.series?.filter(r => r.date <= localToday()).at(-1)?.expenditure;
   if (stale()) return;
   el.innerHTML = `
-    <section class="card">
-      <h2>Targets</h2>
-      ${exp ? `<p class="muted small">Your expenditure right now: <b>${kcal(exp)}</b> kcal/day.</p>` : ''}
-      <div class="quick-grid">
-        ${GOAL_KEYS.map(k => `<label class="field">${NUTRIENT_BY_KEY[k].label} (${NUTRIENT_BY_KEY[k].unit})${k === 'sodium_mg' ? ' limit' : ''}<input data-goal="${k}" inputmode="decimal" value="${inputVal(g[k])}"></label>`).join('')}
-      </div>
-      <button class="btn small" id="save-goals">Save targets</button>
-    </section>
+    <p class="muted small">Calorie and macro targets are in <a href="#/strategy">Strategy</a>.</p>
 
     <section class="card">
       <h2>Profile</h2>
@@ -615,12 +688,6 @@ export async function renderTrackerSettings(el) {
       <p class="small">Thai Food Composition Database (Institute of Nutrition, Mahidol University): look foods up on <a href="${THAI_FCD_URL}" target="_blank" rel="noopener">its website</a> and enter them by hand. Its data can't be copied into the app.</p>
     </section>`;
 
-  $('#save-goals').onclick = async () => {
-    const goals = {};
-    $$('[data-goal]', el).forEach(i => { goals[i.dataset.goal] = num(i.value); });
-    await db.setDoc('profile', { ...(await profileDoc()), goals });
-    toast('Targets saved');
-  };
   $('#save-profile').onclick = async () => {
     const profile = { sex: $('#p-sex').value, birthday: $('#p-bday').value || null, height_cm: num($('#p-height').value), activity: $('#p-act').value };
     await db.setDoc('profile', { ...(await profileDoc()), profile });

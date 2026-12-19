@@ -6,6 +6,11 @@ your data kept in your own private GitHub repo. It has two parts:
 - **Tracker:** a daily food log, weigh-ins, targets, and an adaptive
   expenditure estimate (see [the algorithm](#expenditure)). Search your own
   foods, USDA and Japan's food composition table, or quick-add numbers.
+- **Screens:** Dashboard (week of macros, expenditure, weight, habits, today's
+  nutrients), Food log (week strip and an hour-by-hour log), **+** (food,
+  barcode, quick add, weigh-in, label scan), Strategy (goal, targets, suggested
+  calories from your expenditure), More (your foods, label scanner, settings,
+  theme). Dark theme by default; light or "follow the phone" in More.
 - **Label maker:** turns a food package's label (Thai, English or Chinese)
 into a clean English **Nutrition Facts** image that MacroFactor's label scanner
 can read from your gallery.
@@ -190,7 +195,8 @@ npm test
 | File | What it does |
 |---|---|
 | `js/app.js` | Router; label maker screens: scan, review, library, food, label image, settings |
-| `js/tracker.js` | Tracker screens: day, add food, quick add, insights, tracker settings |
+| `js/tracker.js` | Tracker screens: food log, add food, quick add, insights, tracker settings |
+| `js/home.js` | Dashboard, Strategy, More, the + menu, theme |
 | `js/diary.js` | Month files, entries, merging, day totals, weigh-in checks |
 | `js/expenditure.js` | Weight trend and expenditure algorithm |
 | `js/insights.js` | Runs the algorithm over your log |

@@ -8,6 +8,7 @@ import { $, $$, esc, view, freshView, toast, inputVal, download, newNav, navGuar
 import { state, saveSettings, github, runSync, scheduleSync, updateStatusUI, onSynced } from './ctx.js';
 import { renderDay, renderAdd, renderEntry, renderQuick, renderInsights, renderTrackerSettings, setAddQuery } from './tracker.js';
 import { localToday } from './expenditure.js';
+import { renderDashboard, renderStrategy, renderMore, openPlusSheet, applyTheme } from './home.js';
 import './databases.js';
 import './off.js';
 
@@ -61,9 +62,12 @@ function computeDraft(d) {
 // ---------------------------------------------------------------------------
 
 const routes = [
+  [/^#\/dashboard$/, renderDashboard],
+  [/^#\/strategy$/, renderStrategy],
+  [/^#\/more$/, renderMore],
   [/^#\/today$/, () => renderDay(localToday())],
   [/^#\/day\/(\d{4}-\d{2}-\d{2})$/, renderDay],
-  [/^#\/add\/(\d{4}-\d{2}-\d{2})$/, renderAdd],
+  [/^#\/add\/(\d{4}-\d{2}-\d{2})(?:\/(\d{2}))?$/, (d, h) => renderAdd(d, h === undefined ? null : h)],
   [/^#\/entry\/(\d{4}-\d{2}-\d{2})\/(.+)$/, renderEntry],
   [/^#\/quick\/(\d{4}-\d{2}-\d{2})$/, d => renderQuick(d)],
   [/^#\/insights$/, renderInsights],
@@ -74,12 +78,13 @@ const routes = [
   [/^#\/food\/(.+)$/, renderFood],
   [/^#\/label\/(.+)$/, renderLabel],
   [/^#\/settings$/, renderSettings],
+  [/^#\/settings\/tracker$/, () => { renderSettings(); setTimeout(() => $('#tracker-settings')?.scrollIntoView(), 300); }],
 ];
 
-const TAB_FOR = { today: 'today', day: 'today', add: 'today', entry: 'today', quick: 'today', insights: 'insights', library: 'library', food: 'library', label: 'library', scan: 'library', review: 'library', new: 'library', settings: 'settings' };
+const TAB_FOR = { dashboard: 'dashboard', insights: 'dashboard', today: 'today', day: 'today', add: 'today', entry: 'today', quick: 'today', strategy: 'strategy', more: 'more', library: 'more', food: 'more', label: 'more', scan: 'more', review: 'more', new: 'more', settings: 'more' };
 
 function route() {
-  const hash = location.hash || '#/today';
+  const hash = location.hash || '#/dashboard';
   for (const [re, fn] of routes) {
     const m = hash.match(re);
     if (m) {
@@ -87,11 +92,11 @@ function route() {
       $$('.tabbar a').forEach(a => a.classList.toggle('active', a.dataset.tab === tab));
       window.scrollTo(0, 0);
       newNav();
-      fn(...m.slice(1).map(decodeURIComponent));
+      fn(...m.slice(1).map(v => (v === undefined ? undefined : decodeURIComponent(v))));
       return;
     }
   }
-  location.hash = '#/today';
+  location.hash = '#/dashboard';
 }
 
 // ---------------------------------------------------------------------------
@@ -730,10 +735,12 @@ db.onLocalChange(() => { updateStatusUI(); scheduleSync(); });
 // After a sync brings in changes from another device, refresh read-only screens.
 onSynced(() => {
   const busy = document.activeElement && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName);
-  const h = location.hash || '#/today';
-  if (!busy && !document.querySelector('dialog[open]') && /^#\/(today|day|insights|library)/.test(h)) { freshView(); route(); }
+  const h = location.hash || '#/dashboard';
+  if (!busy && !document.querySelector('dialog[open]') && /^#\/(dashboard|today|day|insights|library|strategy|more)/.test(h)) { freshView(); route(); }
 });
 
+applyTheme();
+$('#plus').onclick = openPlusSheet;
 db.requestPersistence();
 route();
 updateStatusUI();
