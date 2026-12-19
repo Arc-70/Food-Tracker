@@ -1,0 +1,32 @@
+{
+  "product": {
+    "name_original": "ผงปรุงรส รสปาปริก้า ตรายัมมี่",
+    "name_en": "Paprika Seasoning Powder",
+    "brand": "Yummy",
+    "net_weight_g": 500
+  },
+  "nutrition_panel": {
+    "serving_text": "1 tsp (4 g)",
+    "serving_g": 4,
+    "servings_per_container": 125,
+    "basis": "serving",
+    "values": { "energy_kcal": 10, "fat_g": 0, "sat_fat_g": 0, "cholesterol_mg": 0, "protein_g": 0, "carbs_g": 3, "sugar_g": 3, "sodium_mg": 310, "potassium_mg": 0 },
+    "less_than": []
+  },
+  "ingredients": [
+    { "name_original": "น้ำตาล", "name_en": "Sugar", "percent": "48.23%",
+      "typical_per100g": { "energy_kcal": 387, "protein_g": 0, "fat_g": 0, "carbs_g": 100, "fiber_g": 0, "sugar_g": 100, "sodium_mg": 1 } },
+    { "name_original": "ผงโปรตีนถั่วเหลืองสกัด", "name_en": "Soy protein isolate powder", "percent": 21,
+      "typical_per100g": { "energy_kcal": 335, "protein_g": 88, "fat_g": 3.4, "carbs_g": 0, "fiber_g": 0, "sugar_g": 0, "sodium_mg": 1000 } },
+    { "name_original": "เครื่องเทศรวม", "name_en": "Mixed spices", "percent": 18.3,
+      "typical_per100g": { "energy_kcal": 290, "protein_g": 14, "fat_g": 13, "carbs_g": 54, "fiber_g": 35, "sugar_g": 10, "sodium_mg": 70 } },
+    { "name_original": "เกลือบริโภคเสริมไอโอดีน", "name_en": "Iodized salt", "percent": 6,
+      "typical_per100g": { "energy_kcal": 0, "protein_g": 0, "fat_g": 0, "carbs_g": 0, "fiber_g": 0, "sugar_g": 0, "sodium_mg": 38758 } },
+    { "name_original": "วัตถุปรุงแต่งรสอาหาร (โมโนโซเดียมแอล-กลูตาเมต, ไดโซเดียม 5'-ไอโนซิเนต, ไดโซเดียม 5'-กัวไนเลต)", "name_en": "Flavour enhancers (monosodium glutamate, disodium 5'-inosinate, disodium 5'-guanylate)", "percent": null,
+      "typical_per100g": { "energy_kcal": 0, "protein_g": 0, "fat_g": 0, "carbs_g": 0, "fiber_g": 0, "sugar_g": 0, "sodium_mg": 12300 } },
+    { "name_original": "สีสังเคราะห์ (INS 110)", "name_en": "Synthetic colour (INS 110)", "percent": null,
+      "typical_per100g": { "energy_kcal": 0, "protein_g": 0, "fat_g": 0, "carbs_g": 0, "fiber_g": 0, "sugar_g": 0, "sodium_mg": 0 } }
+  ],
+  "allergens": "Contains soy products",
+  "unreadable": []
+}

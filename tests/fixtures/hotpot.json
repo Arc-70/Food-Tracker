@@ -1,0 +1,27 @@
+{
+  "product": {
+    "name_original": "น้ำจิ้มชาบู รสดั้งเดิม (สูตรใหม่)",
+    "name_en": "Hot Pot Dipping Sauce, Original Flavour",
+    "brand": null,
+    "net_weight_g": null
+  },
+  "nutrition_panel": null,
+  "ingredients": [
+    { "name_original": "เนยถั่วลิสง/งา", "name_en": "Sesame paste", "percent": 59.57,
+      "typical_per100g": { "energy_kcal": 595, "protein_g": 17, "fat_g": 53.8, "carbs_g": 21.2, "fiber_g": 9.3, "sugar_g": 0.5, "sodium_mg": 115 } },
+    { "name_original": "น้ำมันถั่วเหลือง", "name_en": "Soybean oil", "percent": 22.34,
+      "typical_per100g": { "energy_kcal": 884, "protein_g": 0, "fat_g": 100, "carbs_g": 0, "fiber_g": 0, "sugar_g": 0, "sodium_mg": 0 } },
+    { "name_original": "ซอส", "name_en": "Soy sauce", "percent": 14.89,
+      "typical_per100g": { "energy_kcal": 53, "protein_g": 8, "fat_g": 0.6, "carbs_g": 4.9, "fiber_g": 0.8, "sugar_g": 0.4, "sodium_mg": 5500 } },
+    { "name_original": "เกลือ", "name_en": "Salt", "percent": 0.74,
+      "typical_per100g": { "energy_kcal": 0, "protein_g": 0, "fat_g": 0, "carbs_g": 0, "fiber_g": 0, "sugar_g": 0, "sodium_mg": 38758 } },
+    { "name_original": "น้ำตาล", "name_en": "Sugar", "percent": 0.41,
+      "typical_per100g": { "energy_kcal": 387, "protein_g": 0, "fat_g": 0, "carbs_g": 100, "fiber_g": 0, "sugar_g": 100, "sodium_mg": 1 } },
+    { "name_original": "สารให้ความคงตัว (INS 471)", "name_en": "Stabiliser (INS 471)", "percent": null,
+      "typical_per100g": { "energy_kcal": 900, "protein_g": 0, "fat_g": 100, "carbs_g": 0, "fiber_g": 0, "sugar_g": 0, "sodium_mg": 0 } },
+    { "name_original": "วัตถุปรุงแต่งรสอาหาร (โมโนโซเดียมแอล-กลูตาเมต)", "name_en": "Flavour enhancer (monosodium glutamate)", "percent": null,
+      "typical_per100g": { "energy_kcal": 0, "protein_g": 0, "fat_g": 0, "carbs_g": 0, "fiber_g": 0, "sugar_g": 0, "sodium_mg": 12300 } }
+  ],
+  "allergens": "Contains sesame, soy and wheat",
+  "unreadable": ["The ingredient at 14.89% is partly hidden by glare; read as a sauce."]
+}
