@@ -1,4 +1,4 @@
-import { NUTRIENTS, NUTRIENT_BY_KEY, REQUIRED, INGREDIENT_NUTRIENTS, SCHEMA_VERSION, newFoodId } from './schema.js';
+import { NUTRIENTS, NUTRIENT_BY_KEY, REQUIRED, INGREDIENT_NUTRIENTS, SCHEMA_VERSION, newFoodId, emptyDraft } from './schema.js';
 import { analyse, runChecks, ingredientShares, roundForStorage, num, fmt } from './nutrition.js';
 import { readLabel, listModels, pickDefaultModel, FALLBACK_MODEL } from './gemini.js';
 import { drawNutritionLabel, drawFrontCard, canvasToBlob } from './label.js';
@@ -9,18 +9,12 @@ import { state, saveSettings, github, runSync, scheduleSync, updateStatusUI, onS
 import { renderDay, renderAdd, renderEntry, renderQuick, renderInsights, renderTrackerSettings, setAddQuery } from './tracker.js';
 import { localToday } from './expenditure.js';
 import './databases.js';
+import './off.js';
 
 // ---------------------------------------------------------------------------
 // Draft (the food being made or edited)
 // ---------------------------------------------------------------------------
 
-function emptyDraft() {
-  return {
-    id: null, name: '', name_original: '', brand: '', net_weight_g: null,
-    servings: [], label_panel: null, ingredients: [], allergens: '', notes: '',
-    manual: {}, unreadable: [], photos: [], existingPhotos: [], hint: '', created_at: null,
-  };
-}
 
 let draftTimer = null;
 function persistDraft() {
@@ -179,8 +173,8 @@ async function renderReview() {
   const p = d.label_panel;
   const root = freshView();
   root.innerHTML = `
-    <h1>${d.id ? 'Edit food' : d.photos?.length ? 'Check what was read' : 'New food'}</h1>
-    <p class="muted">${d.photos?.length || d.id ? 'Compare everything with the package and fix anything misread. The numbers below update as you type.' : 'Type the values per 100 g, for example from a food composition table. Put where they came from in the notes.'}</p>
+    <h1>${d.id ? 'Edit food' : d.photos?.length ? 'Check what was read' : d.label_panel ? 'Check the values' : 'New food'}</h1>
+    <p class="muted">${d.photos?.length || d.id || d.label_panel ? 'Compare everything with the package and fix anything misread. The numbers below update as you type.' : 'Type the values per 100 g, for example from a food composition table. Put where they came from in the notes.'}</p>
 
     ${d.unreadable?.length ? `<div class="banner warn"><b>Hard to read:</b><ul>${d.unreadable.map(u => `<li>${esc(u)}</li>`).join('')}</ul></div>` : ''}
     ${[...(d.existingPhotos || []).map(path => `<img data-photo="${esc(path)}" alt="">`), ...d.photos.map(ph => `<img src="${dataUrl(ph)}" alt="">`)].length ? `
@@ -197,6 +191,7 @@ async function renderReview() {
         <label class="field grow">Brand <input data-bind="brand" value="${esc(d.brand)}"></label>
         <label class="field w-num">Net weight (g) <input data-bind="net_weight_g" data-num inputmode="decimal" value="${inputVal(d.net_weight_g)}"></label>
       </div>
+      <label class="field">Barcode <input data-bind="barcode" inputmode="numeric" value="${esc(d.barcode || '')}" placeholder="Optional: lets you find it by scanning"></label>
       ${d.allergens ? `<p class="muted small">Allergens: ${esc(d.allergens)}</p>` : ''}
     </section>
 
@@ -442,6 +437,7 @@ async function saveDraft() {
     name_original: d.name_original?.trim() || '',
     brand: d.brand?.trim() || '',
     net_weight_g: d.net_weight_g,
+    barcode: (d.barcode || '').trim(),
     servings: d.servings.filter(s => s.label && s.grams > 0),
     per100g,
     sources,

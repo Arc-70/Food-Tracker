@@ -1,6 +1,6 @@
 // Diary (today), adding food, weigh-ins, insights, and the tracker's settings.
 
-import { NUTRIENT_BY_KEY } from './schema.js';
+import { NUTRIENT_BY_KEY, emptyDraft } from './schema.js';
 import * as db from './store.js';
 import { state, scheduleSync, updateStatusUI } from './ctx.js';
 import { $, $$, esc, toast, freshView, niceDate, kcal, round, inputVal, navGuard } from './ui.js';
@@ -11,6 +11,7 @@ import { computeExpenditure, suspiciousDays, recentAverage } from './insights.js
 import { addDays, localToday, ACTIVITY, trendWeights } from './expenditure.js';
 import { search, listSources } from './sources.js';
 import { THAI_FCD_URL } from './databases.js';
+import { offProduct, offToDraft } from './off.js';
 import { timeChart } from './charts.js';
 import { readXlsx } from './xlsx.js';
 import { importMacroFactor } from './mfimport.js';
@@ -183,18 +184,19 @@ export async function renderAdd(date) {
   root.innerHTML = `
     <a href="#/day/${date}" class="back">‹ ${date === localToday() ? 'Today' : esc(niceDate(date))}</a>
     <h1>Add food</h1>
-    <input type="search" id="q" placeholder="Search foods" value="${esc(addState.q)}" autocomplete="off">
+    <input type="search" id="q" placeholder="Search foods or type a barcode" value="${esc(addState.q)}" autocomplete="off">
     <div class="chips">
       <button class="chip ${!addState.only ? 'on' : ''}" data-only="">All</button>
       ${srcs.map(s => `<button class="chip ${addState.only === s.name ? 'on' : ''}" data-only="${s.name}" ${s.ok ? '' : 'disabled title="Not set up"'}>${esc(s.label)}</button>`).join('')}
     </div>
-    <div class="row gap"><a class="btn small" href="#/quick/${date}">Quick add</a><a class="btn small" href="#/scan">Scan a label</a></div>
+    <div class="row gap"><button class="btn small" id="barcode-btn">Scan barcode</button><a class="btn small" href="#/quick/${date}">Quick add</a><a class="btn small" href="#/scan">Scan a label</a></div>
     <div id="results" class="results-list"></div>
     <p class="muted small">Not here? Look it up in the <a href="${THAI_FCD_URL}" target="_blank" rel="noopener">Thai Food Composition Database</a> (opens its website), then <a href="#/new">enter it by hand</a> per 100 g. It's saved to My foods for next time.</p>
     <dialog id="amount" class="sheet"></dialog>
+    <dialog id="barcode" class="sheet"></dialog>
   `;
   let lastRun = 0;
-  const run = async () => {
+  const run = async ({ open = true } = {}) => {
     const mine = ++lastRun;
     const el = $('#results');
     if (!addState.q.trim()) {
@@ -204,17 +206,118 @@ export async function renderAdd(date) {
       bindResults(el, recent, date);
       return;
     }
+    const q = addState.q.trim();
     el.innerHTML = '<p class="muted"><span class="spinner"></span> Searching…</p>';
-    const { results, errors } = await search(addState.q.trim(), addState.only);
+    if (isBarcode(q)) {
+      const found = await lookupBarcode(q);
+      if (mine !== lastRun || stale()) return;
+      showBarcodeResult(el, q, found, date, open);
+      return;
+    }
+    const { results, errors } = await search(q, addState.only);
     if (mine !== lastRun || stale()) return;
     el.innerHTML = (errors.length ? `<div class="banner warn small">${errors.map(esc).join('<br>')}</div>` : '') +
-      (results.length ? resultList(results) : '<p class="muted">No matches.</p>');
+      (results.length ? resultList(results) : '<p class="muted">No matches.</p>') +
+      (addState.only ? '' : `<button class="btn small" id="off-more">Search Open Food Facts for “${esc(q)}”</button>`);
     bindResults(el, results, date);
+    const more = $('#off-more', el);
+    if (more) more.onclick = () => { addState.only = 'off'; renderAdd(date); };
   };
   let t;
-  $('#q').oninput = e => { addState.q = e.target.value; clearTimeout(t); t = setTimeout(run, 250); };
+  // Open Food Facts allows about 10 searches a minute, so wait for a pause in typing.
+  $('#q').oninput = e => { addState.q = e.target.value; clearTimeout(t); t = setTimeout(() => run(), addState.only === 'off' ? 900 : 250); };
+  $('#barcode-btn').onclick = () => openBarcodeScanner(code => { addState.q = code; $('#q').value = code; run(); });
   $$('[data-only]').forEach(b => { b.onclick = () => { addState.only = b.dataset.only || null; renderAdd(date); }; });
-  run();
+  run({ open: false }); // coming back to this screen shouldn't pop a food open
+}
+
+// ---------------------------------------------------------------------------
+// Barcodes: your own foods first, then Open Food Facts.
+// ---------------------------------------------------------------------------
+
+const isBarcode = q => /^\d{8,14}$/.test(q);
+
+async function lookupBarcode(code) {
+  const own = (await db.allFoods()).find(f => f.barcode === code);
+  if (own) {
+    return { food: { key: `mine:${own.id}`, source: 'mine', sourceLabel: 'My foods', id: own.id, name: own.name, brand: own.brand, per100g: own.per100g, servings: own.servings || [] } };
+  }
+  try {
+    const r = await offProduct(code);
+    if (!r) return { notFound: true };
+    if (r.per100g.energy_kcal === null) return { noNutrition: r };
+    return { food: r };
+  } catch (e) {
+    return { error: e.message || 'No connection' };
+  }
+}
+
+function showBarcodeResult(el, code, found, date, open) {
+  const scanLabel = '<a class="btn small" href="#/scan">Scan the label instead</a>';
+  if (found.food) {
+    el.innerHTML = `<h2 class="small muted">Barcode ${esc(code)}</h2>${resultList([found.food])}`;
+    bindResults(el, [found.food], date);
+    if (open) openAmount(found.food, date);
+  } else if (found.noNutrition) {
+    el.innerHTML = `<p>Open Food Facts knows <b>${esc(found.noNutrition.name)}</b>${found.noNutrition.brand ? ` (${esc(found.noNutrition.brand)})` : ''} but has no nutrition values for it.</p>${scanLabel}`;
+  } else if (found.notFound) {
+    el.innerHTML = `<p>Barcode ${esc(code)} isn't in your foods or Open Food Facts.</p>${scanLabel}`;
+  } else {
+    el.innerHTML = `<div class="banner warn small">Couldn't reach Open Food Facts: ${esc(found.error)}</div>`;
+  }
+}
+
+// Live camera scanning uses the browser's barcode reader (Chrome on Android
+// has one). Without it, or without camera access, you type the number.
+function openBarcodeScanner(onCode) {
+  const dlg = $('#barcode');
+  const canScan = 'BarcodeDetector' in window && navigator.mediaDevices?.getUserMedia;
+  let stream = null;
+  let timer = null;
+  let done = false;
+  const stop = () => { done = true; clearTimeout(timer); stream?.getTracks().forEach(t => t.stop()); stream = null; };
+  const finish = code => { if (done) return; stop(); dlg.close(); onCode(code); };
+  dlg.innerHTML = `
+    <form method="dialog">
+      <h2>Scan barcode</h2>
+      ${canScan ? '<video id="bc-video" playsinline muted></video><p class="muted small" id="bc-msg">Point the camera at the barcode.</p>' : '<p class="muted small">This browser can\'t read barcodes from the camera. Type the number under the barcode.</p>'}
+      <div class="row gap">
+        <input id="bc-code" class="grow" inputmode="numeric" placeholder="Barcode number" autocomplete="off">
+        <button class="btn" id="bc-go" value="go">Look up</button>
+      </div>
+      <div class="row gap"><button class="btn grow" value="cancel">Cancel</button></div>
+    </form>`;
+  dlg.onclose = () => {
+    stop();
+    const code = $('#bc-code', dlg).value.replace(/\D/g, '');
+    if (dlg.returnValue === 'go' && isBarcode(code)) onCode(code);
+  };
+  dlg.showModal();
+  if (!canScan) { $('#bc-code', dlg).focus(); return; }
+  (async () => {
+    try {
+      const detector = new window.BarcodeDetector({ formats: ['ean_13', 'ean_8', 'upc_a', 'upc_e'] });
+      stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+      if (done) { stop(); return; }
+      const video = $('#bc-video', dlg);
+      video.srcObject = stream;
+      await video.play();
+      const tick = async () => {
+        if (done) return;
+        try {
+          const codes = await detector.detect(video);
+          const hit = codes.map(c => c.rawValue.replace(/\D/g, '')).find(isBarcode);
+          if (hit) { finish(hit); return; }
+        } catch { /* frame not ready */ }
+        timer = setTimeout(tick, 200);
+      };
+      tick();
+    } catch (e) {
+      const msg = $('#bc-msg', dlg);
+      if (msg) msg.textContent = `Camera not available (${e.name === 'NotAllowedError' ? 'permission denied' : e.message}). Type the number instead.`;
+      $('#bc-video', dlg)?.remove();
+    }
+  })();
 }
 
 function resultList(items) {
@@ -263,6 +366,7 @@ function openAmount(food, date, existing = null) {
           <div><b>${kcal(at('sodium_mg'))}</b><span>sodium mg</span></div>
         </div>
         ${p.fiber_g === null || p.fiber_g === undefined ? '<p class="small warn-text">This food has no fiber value.</p>' : ''}
+        ${food.source === 'off' && !existing ? `<p class="small muted">Open Food Facts is edited by anyone. ${food.liquid ? 'Values are per 100 ml, used as grams. ' : ''}<button class="link" value="save">Check it against the pack and save to My foods</button></p>` : ''}
         <div class="row gap">
           ${existing ? '<button class="btn danger-outline" value="delete">Delete</button>' : ''}
           <button class="btn" value="cancel">Cancel</button>
@@ -286,10 +390,15 @@ function openAmount(food, date, existing = null) {
         return m;
       });
       toast(existing ? 'Updated' : `Added ${food.name}`);
+      if (/^\d{8,14}$/.test(addState.q.trim())) addState.q = '';
       location.hash = `#/day/${date}`;
     } else if (action === 'delete') {
       await deleteEntry(date, existing.id);
       location.hash = `#/day/${date}`;
+    } else if (action === 'save') {
+      state.draft = { ...emptyDraft(), ...offToDraft(food) };
+      await db.kvSet('draft', state.draft);
+      location.hash = '#/review';
     }
   };
   dlg.showModal();
@@ -502,6 +611,7 @@ export async function renderTrackerSettings(el) {
       <h2>Food data</h2>
       <p class="small">USDA FoodData Central (Foundation Foods and SR Legacy), public domain.</p>
       <p class="small">Japan: 文部科学省「日本食品標準成分表（八訂）増補2023年」を加工して作成 (made by processing MEXT's Standard Tables of Food Composition in Japan 2020, 2023 supplement). English names are from the 2015 edition; foods added since then show their Japanese name. Sugars and saturated fat aren't in this table.</p>
+      <p class="small">Open Food Facts (barcodes and packaged foods): © Open Food Facts contributors, under the Open Database License. Anyone can edit it, so check values against the pack.</p>
       <p class="small">Thai Food Composition Database (Institute of Nutrition, Mahidol University): look foods up on <a href="${THAI_FCD_URL}" target="_blank" rel="noopener">its website</a> and enter them by hand. Its data can't be copied into the app.</p>
     </section>`;
 

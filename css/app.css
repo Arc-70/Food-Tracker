@@ -270,3 +270,7 @@ label.card.check-row { margin-top: 12px; align-items: flex-start; }
   padding: 6px 8px; font-size: 0.8rem; box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15); pointer-events: none; white-space: nowrap;
 }
 .tooltip .key { margin-right: 4px; vertical-align: middle; }
+
+/* Barcode scanner */
+#bc-video { width: 100%; max-height: 45vh; object-fit: cover; border-radius: 12px; background: #000; margin: 8px 0; }
+#off-more { margin-top: 10px; }

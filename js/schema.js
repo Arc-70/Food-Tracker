@@ -35,6 +35,15 @@ export const REQUIRED = ['energy_kcal', 'protein_g', 'fat_g', 'carbs_g', 'fiber_
 // Nutrients estimated per ingredient when working from the ingredient list.
 export const INGREDIENT_NUTRIENTS = ['energy_kcal', 'protein_g', 'fat_g', 'carbs_g', 'fiber_g', 'sugar_g', 'sodium_mg'];
 
+// A food being entered or checked before it's saved.
+export function emptyDraft() {
+  return {
+    id: null, name: '', name_original: '', brand: '', barcode: '', net_weight_g: null,
+    servings: [], label_panel: null, ingredients: [], allergens: '', notes: '',
+    manual: {}, unreadable: [], photos: [], existingPhotos: [], hint: '', created_at: null,
+  };
+}
+
 export function emptyNutrients() {
   return Object.fromEntries(NUTRIENT_KEYS.map(k => [k, null]));
 }

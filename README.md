@@ -133,6 +133,7 @@ is also in the export, both count.
 | USDA FoodData Central (Foundation + SR Legacy, 8,167 foods) | Bundled: `data/usda.json`, built by `tools/build_usda.py` | Public domain (CC0) |
 | Japan, MEXT Standard Tables 2020 (8th ed.), 2023 supplement (2,538 foods) | Bundled: `data/mext.json`, built by `tools/build_mext.py` | Numeric data, free to use per MEXT's site terms; credited as processed |
 | Thai Food Composition Database (INMU, Mahidol University) | Link out, then enter by hand | All rights reserved; no download or API |
+| Open Food Facts (packaged foods, barcodes) | Live: barcode lookup and on-demand search | ODbL, © Open Food Facts contributors |
 | FatSecret | Not included | See below |
 
 The databases download the first time you search them (about 360 KB and
@@ -143,6 +144,15 @@ food number; foods added later keep their Japanese name (you can search in
 Japanese). Carbohydrate is "by difference" (includes fiber, like a label's
 total carbohydrate). Sugars and saturated fat are in separate MEXT volumes and
 are left empty.
+
+**Open Food Facts:** type or scan a barcode on Add food (Chrome on Android
+reads it from the camera; elsewhere you type the number). Your own foods are
+checked first, so a product you've saved never needs the internet. Name
+searches only go to Open Food Facts when you ask (it allows about 10 searches a
+minute). Anyone can edit it, so **Check it against the pack and save to My
+foods** opens the values in the label checker (calories vs macros, missing
+fiber or sodium) before saving, with the barcode. Drinks are per 100 ml and
+used as grams.
 
 **Thai FCD:** the site is marked "all rights reserved", has no download or
 API, and doesn't allow other websites to query it. The app links to its search
@@ -185,7 +195,7 @@ npm test
 | `js/expenditure.js` | Weight trend and expenditure algorithm |
 | `js/insights.js` | Runs the algorithm over your log |
 | `js/mfimport.js`, `js/xlsx.js` | MacroFactor export import |
-| `js/sources.js`, `js/databases.js` | Food search: your foods, USDA, Japan |
+| `js/sources.js`, `js/databases.js`, `js/off.js` | Food search: your foods, USDA, Japan, Open Food Facts and barcodes |
 | `js/charts.js` | Expenditure and weight charts |
 | `js/ctx.js` | Settings, sync scheduling, status banners |
 | `js/gemini.js` | Prompt and call to Gemini; cleans up its answer |
