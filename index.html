@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>Food Label Maker</title>
+  <title>Food Tracker</title>
   <meta name="theme-color" content="#1f7a4d">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
@@ -11,12 +11,14 @@
   <link rel="stylesheet" href="css/app.css">
 </head>
 <body>
+  <div id="status-banner"></div>
   <main id="view"></main>
   <div id="toast" role="status" hidden></div>
   <nav class="tabbar">
-    <a href="#/scan">New</a>
-    <a href="#/library">Library <span id="pending-badge" class="badge" hidden title="Changes waiting to sync">0</span></a>
-    <a href="#/settings">Settings</a>
+    <a href="#/today" data-tab="today">Today</a>
+    <a href="#/insights" data-tab="insights">Insights</a>
+    <a href="#/library" data-tab="library">Foods</a>
+    <a href="#/settings" data-tab="settings">Settings <span id="pending-badge" class="badge" hidden title="Changes waiting to be saved to GitHub">0</span></a>
   </nav>
   <script type="module" src="js/app.js"></script>
 </body>

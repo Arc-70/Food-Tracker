@@ -86,41 +86,56 @@ export class GitHubStore {
       method: 'PUT',
       body: {
         message: 'Start food library',
-        content: utf8ToBase64('# Food library\n\nWritten by the Food Label Maker app. One JSON file per food in `foods/`.\n'),
+        content: utf8ToBase64('# Food library\n\nWritten by the Food Tracker app.\n\n- `foods/`: one JSON file per food\n- `log/`: food diary and weigh-ins, one file per month\n- `settings/`: profile and goals\n- `history/`: imported MacroFactor data\n'),
         branch: this.branch,
       },
     });
   }
 
-  // files: [{ path, content, encoding: 'utf-8' | 'base64' }] or [{ path, delete: true }]
-  async commit(files, message) {
-    for (let attempt = 0; attempt < 3; attempt++) {
+  // files: [{ path, content, encoding: 'utf-8' | 'base64' }] or [{ path, delete: true }],
+  // or an async function (remoteFiles) => files that is called again on every
+  // attempt with the repo's current file list. Use the function form when the
+  // content depends on what's in the repo (e.g. merging a month's log), so a
+  // save made by another device in between is merged instead of overwritten.
+  // Returns null when the function returns no files.
+  async commit(filesOrFn, message) {
+    for (let attempt = 0; attempt < 4; attempt++) {
       let parent = await this.head();
       if (!parent) { await this.initialise(); parent = await this.head(); }
       const parentCommit = await this.api(this.repoPath(`/git/commits/${parent}`));
+      let files = filesOrFn;
+      if (typeof filesOrFn === 'function') {
+        files = await filesOrFn(await this.treeFiles(parentCommit.tree.sha));
+        if (!files || !files.length) return null;
+      }
       const tree = [];
-      const shas = {};
       for (const f of files) {
         if (f.delete) { tree.push({ path: f.path, mode: '100644', type: 'blob', sha: null }); continue; }
-        const blob = await this.api(this.repoPath('/git/blobs'), {
-          method: 'POST',
-          body: { content: f.content, encoding: f.encoding === 'base64' ? 'base64' : 'utf-8' },
-        });
-        tree.push({ path: f.path, mode: '100644', type: 'blob', sha: blob.sha });
-        shas[f.path] = blob.sha;
+        if (f.encoding === 'base64') {
+          const blob = await this.api(this.repoPath('/git/blobs'), { method: 'POST', body: { content: f.content, encoding: 'base64' } });
+          tree.push({ path: f.path, mode: '100644', type: 'blob', sha: blob.sha });
+        } else {
+          // Text files go straight into the tree: one request for any number of files.
+          tree.push({ path: f.path, mode: '100644', type: 'blob', content: f.content });
+        }
       }
       const newTree = await this.api(this.repoPath('/git/trees'), { method: 'POST', body: { base_tree: parentCommit.tree.sha, tree } });
       const commit = await this.api(this.repoPath('/git/commits'), { method: 'POST', body: { message, tree: newTree.sha, parents: [parent] } });
       try {
         await this.api(this.repoPath(`/git/refs/heads/${this.branch}`), { method: 'PATCH', body: { sha: commit.sha } });
-        return { commit: commit.sha, shas };
+        return { commit: commit.sha, tree: newTree.sha };
       } catch (e) {
-        // Someone else (another device) committed in between: rebuild on top.
-        if (e.status === 422 && attempt < 2) continue;
+        // Another device saved in between: start again from its commit.
+        if (e.status === 422 && attempt < 3) continue;
         throw e;
       }
     }
     throw new GitHubError('Could not save after several tries.');
+  }
+
+  async treeFiles(treeSha) {
+    const tree = await this.api(this.repoPath(`/git/trees/${treeSha}?recursive=1`));
+    return tree.tree.filter(e => e.type === 'blob').map(e => ({ path: e.path, sha: e.sha }));
   }
 
   // Lists every file in the repo as { path, sha }.
@@ -128,8 +143,7 @@ export class GitHubStore {
     const tip = await this.head();
     if (!tip) return [];
     const commit = await this.api(this.repoPath(`/git/commits/${tip}`));
-    const tree = await this.api(this.repoPath(`/git/trees/${commit.tree.sha}?recursive=1`));
-    return tree.tree.filter(e => e.type === 'blob').map(e => ({ path: e.path, sha: e.sha }));
+    return this.treeFiles(commit.tree.sha);
   }
 
   async blobText(sha) {
@@ -144,7 +158,7 @@ export class GitHubStore {
 }
 
 function friendly(status, msg) {
-  if (status === 401) return 'GitHub rejected the token. Check it in Settings (it may have expired).';
+  if (status === 401) return 'GitHub rejected the token. Check it in Settings (it may have expired or been deleted).';
   if (status === 403) return `GitHub refused access: ${msg}. The token may lack "Contents: read and write" for this repo.`;
   if (status === 404) return 'GitHub repo not found. Check the owner and repo name, and that the token can access it.';
   return `GitHub error ${status}: ${msg}`;

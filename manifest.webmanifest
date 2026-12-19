@@ -1,8 +1,8 @@
 {
-  "name": "Food Label Maker",
-  "short_name": "Labels",
+  "name": "Food Tracker",
+  "short_name": "Food",
   "description": "Turn Thai, English or Chinese food labels into MacroFactor-ready nutrition labels.",
-  "start_url": "./#/scan",
+  "start_url": "./#/today",
   "scope": "./",
   "display": "standalone",
   "background_color": "#f6f7f5",

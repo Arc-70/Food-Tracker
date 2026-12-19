@@ -1,6 +1,12 @@
-# Food Label Maker
+# Food Tracker
 
-A phone web app that turns a food package's label (Thai, English or Chinese)
+A phone web app for logging food and estimating your energy expenditure, with
+your data kept in your own private GitHub repo. It has two parts:
+
+- **Tracker:** a daily food log, weigh-ins, targets, and an adaptive
+  expenditure estimate (see [the algorithm](#expenditure)). Search your own
+  foods, USDA and Japan's food composition table, or quick-add numbers.
+- **Label maker:** turns a food package's label (Thai, English or Chinese)
 into a clean English **Nutrition Facts** image that MacroFactor's label scanner
 can read from your gallery.
 
@@ -52,7 +58,8 @@ Make a fine-grained token at
 
 - **Repository access:** Only select repositories → your library repo
 - **Repository permissions → Contents:** Read and write (nothing else)
-- Set an expiry
+- Expiry: your choice. If it expires, the app shows a red banner; make a new
+  one the same way.
 
 Paste the owner, repo name and token in **Settings**, then tap
 **Test connection**. The token is kept on your phone only.
@@ -72,8 +79,85 @@ the ingredient list with percentages, and the check results. See
 `library.csv` follow MacroFactor's style and should be checked against a real
 MacroFactor export.
 
-The app keeps a local copy so it opens instantly and works without signal;
-saves made offline are sent the next time it syncs.
+```
+log/YYYY-MM.json         one file per month: entries, weigh-ins, "not fully logged" marks
+settings/profile.json    targets, profile, where the expenditure estimate starts
+history/macrofactor.json MacroFactor's own expenditure and trend, from the import
+```
+
+The app keeps a local copy so it opens instantly and works without signal.
+Changes are sent to GitHub a couple of seconds after you make them, and again
+when the app is put in the background.
+
+### Two devices at once
+
+Every diary entry has its own ID and an `updated_at` time. When two devices
+change the same month, the app merges entry by entry instead of overwriting the
+file: both entries are kept, the newer edit of the same entry wins, and a
+deletion is kept as a marker so it can't come back. If GitHub says the file
+changed meanwhile, the app re-reads it and merges again.
+
+### Not losing changes
+
+- The app asks the browser to keep its storage (so Chrome doesn't clear it to
+  free space).
+- A banner shows changes that haven't reached GitHub yet, with **Try now**.
+- If GitHub rejects the token, a red banner says so on every screen.
+- Every save is a commit, so any mistake can be undone from the repo history.
+
+## Expenditure
+
+The estimate follows `Expenditure_Formula_Spec` (an adaptive TDEE model):
+
+- Weight trend: exponential smoothing of weigh-ins (α = 0.21).
+- Each day, the last 7 days' average intake and the trend's change
+  (3,360 kcal per kg) give a raw estimate; the expenditure moves 1.15% of the
+  way towards it.
+- **Only logged days count.** A day with no entries, or marked "not fully
+  logged", is skipped. With fewer than 3 logged days in the window, the
+  estimate holds still.
+- It starts from MacroFactor's first expenditure value if you import your
+  history, otherwise from Mifflin-St Jeor (or Cunningham) × activity.
+
+Checked against a real MacroFactor export: over 203 days the median difference
+from MacroFactor's own number was about 4 kcal a day.
+
+**Imported days:** MacroFactor's export has daily totals, not individual foods,
+so imported days show as one "imported total" entry. If you log a day here that
+is also in the export, both count.
+
+## Food databases
+
+| Source | How | Licence |
+|---|---|---|
+| USDA FoodData Central (Foundation + SR Legacy, 8,167 foods) | Bundled: `data/usda.json`, built by `tools/build_usda.py` | Public domain (CC0) |
+| Japan, MEXT Standard Tables 2020 (8th ed.), 2023 supplement (2,538 foods) | Bundled: `data/mext.json`, built by `tools/build_mext.py` | Numeric data, free to use per MEXT's site terms; credited as processed |
+| Thai Food Composition Database (INMU, Mahidol University) | Link out, then enter by hand | All rights reserved; no download or API |
+| FatSecret | Not included | See below |
+
+The databases download the first time you search them (about 360 KB and
+100 KB compressed) and are then kept for offline use.
+
+Japan's table: English names come from the 2015 English edition, matched by
+food number; foods added later keep their Japanese name (you can search in
+Japanese). Carbohydrate is "by difference" (includes fiber, like a label's
+total carbohydrate). Sugars and saturated fat are in separate MEXT volumes and
+are left empty.
+
+**Thai FCD:** the site is marked "all rights reserved", has no download or
+API, and doesn't allow other websites to query it. The app links to its search
+page; enter what you find as a new food (per 100 g) and it's saved in your
+library.
+
+**FatSecret** can't be used from this app as it stands:
+
+1. Its API only gives access tokens to servers at IP addresses you register,
+   and doesn't allow calls from a web page. It would need a small server with a
+   fixed IP holding the secret.
+2. Its terms say nutrition values may not be stored for more than 24 hours
+   (only IDs). This app keeps each entry's values in your GitHub history, so
+   every FatSecret entry would have to be fetched again whenever it's read.
+3. Barcode lookup is a paid (Premier) feature.
 
 ## Development
 
@@ -83,8 +167,9 @@ No build step. Serve the folder and open it:
 npm run serve
 ```
 
-Run the tests (the arithmetic and checks, using the two example labels in
-`tests/fixtures/`):
+Run the tests (label arithmetic with the two example labels in
+`tests/fixtures/`, the expenditure algorithm against the spec's worked example,
+diary merging, and the MacroFactor import):
 
 ```bash
 npm test
@@ -94,7 +179,15 @@ npm test
 
 | File | What it does |
 |---|---|
-| `js/app.js` | Screens: new food, review, library, food, label image, settings |
+| `js/app.js` | Router; label maker screens: scan, review, library, food, label image, settings |
+| `js/tracker.js` | Tracker screens: day, add food, quick add, insights, tracker settings |
+| `js/diary.js` | Month files, entries, merging, day totals, weigh-in checks |
+| `js/expenditure.js` | Weight trend and expenditure algorithm |
+| `js/insights.js` | Runs the algorithm over your log |
+| `js/mfimport.js`, `js/xlsx.js` | MacroFactor export import |
+| `js/sources.js`, `js/databases.js` | Food search: your foods, USDA, Japan |
+| `js/charts.js` | Expenditure and weight charts |
+| `js/ctx.js` | Settings, sync scheduling, status banners |
 | `js/gemini.js` | Prompt and call to Gemini; cleans up its answer |
 | `js/nutrition.js` | All arithmetic and checks (no AI) |
 | `js/label.js` | Draws the Nutrition Facts image and the front card |

@@ -2,86 +2,13 @@ import { NUTRIENTS, NUTRIENT_BY_KEY, REQUIRED, INGREDIENT_NUTRIENTS, SCHEMA_VERS
 import { analyse, runChecks, ingredientShares, roundForStorage, num, fmt } from './nutrition.js';
 import { readLabel, listModels, pickDefaultModel, FALLBACK_MODEL } from './gemini.js';
 import { drawNutritionLabel, drawFrontCard, canvasToBlob } from './label.js';
-import { GitHubStore } from './github.js';
 import * as db from './store.js';
 import { preparePhoto, shrinkForStorage, dataUrl } from './images.js';
-
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
-const $ = (sel, root = document) => root.querySelector(sel);
-const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
-const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const view = () => $('#view');
-// Swaps #view for an empty copy so listeners added by a previous render go away.
-function freshView() {
-  const old = view();
-  const fresh = old.cloneNode(false);
-  old.replaceWith(fresh);
-  return fresh;
-}
-
-function toast(msg, ms = 3000) {
-  const t = $('#toast');
-  t.textContent = msg;
-  t.hidden = false;
-  clearTimeout(toast.timer);
-  toast.timer = setTimeout(() => { t.hidden = true; }, ms);
-}
-
-function inputVal(v) { return v === null || v === undefined ? '' : String(v); }
-
-// ---------------------------------------------------------------------------
-// Settings (kept on this phone only)
-// ---------------------------------------------------------------------------
-
-const SETTINGS_KEY = 'flm-settings';
-const DEFAULT_SETTINGS = { geminiKey: '', model: '', ghOwner: '', ghRepo: 'food-library', ghBranch: 'main', ghToken: '', storePhotos: true };
-
-function loadSettings() {
-  try { return { ...DEFAULT_SETTINGS, ...JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}') }; } catch { return { ...DEFAULT_SETTINGS }; }
-}
-function saveSettings() { localStorage.setItem(SETTINGS_KEY, JSON.stringify(state.settings)); }
-function github() {
-  const s = state.settings;
-  return new GitHubStore({ owner: s.ghOwner, repo: s.ghRepo, branch: s.ghBranch, token: s.ghToken });
-}
-
-const state = {
-  settings: loadSettings(),
-  draft: null,
-  syncing: false,
-  syncStatus: '',
-};
-
-// ---------------------------------------------------------------------------
-// Sync
-// ---------------------------------------------------------------------------
-
-async function runSync({ quiet = false } = {}) {
-  const gh = github();
-  if (!gh.configured) { if (!quiet) toast('Set up GitHub in Settings first.'); return; }
-  if (state.syncing) return;
-  state.syncing = true;
-  const setStatus = s => { state.syncStatus = s; const el = $('#sync-status'); if (el) el.textContent = s; };
-  try {
-    await db.sync(gh, setStatus);
-    if (location.hash.startsWith('#/library')) renderLibrary();
-  } catch (e) {
-    setStatus(navigator.onLine ? `Sync failed: ${e.message}` : 'Offline. Changes will be sent when you\'re back online.');
-    if (!quiet) toast(e.message, 5000);
-  } finally {
-    state.syncing = false;
-    updatePendingBadge();
-  }
-}
-
-async function updatePendingBadge() {
-  const n = await db.pendingCount();
-  const b = $('#pending-badge');
-  if (b) { b.textContent = n; b.hidden = n === 0; }
-}
+import { $, $$, esc, view, freshView, toast, inputVal, download, newNav, navGuard } from './ui.js';
+import { state, saveSettings, github, runSync, scheduleSync, updateStatusUI, onSynced } from './ctx.js';
+import { renderDay, renderAdd, renderEntry, renderQuick, renderInsights, renderTrackerSettings, setAddQuery } from './tracker.js';
+import { localToday } from './expenditure.js';
+import './databases.js';
 
 // ---------------------------------------------------------------------------
 // Draft (the food being made or edited)
@@ -140,26 +67,37 @@ function computeDraft(d) {
 // ---------------------------------------------------------------------------
 
 const routes = [
+  [/^#\/today$/, () => renderDay(localToday())],
+  [/^#\/day\/(\d{4}-\d{2}-\d{2})$/, renderDay],
+  [/^#\/add\/(\d{4}-\d{2}-\d{2})$/, renderAdd],
+  [/^#\/entry\/(\d{4}-\d{2}-\d{2})\/(.+)$/, renderEntry],
+  [/^#\/quick\/(\d{4}-\d{2}-\d{2})$/, d => renderQuick(d)],
+  [/^#\/insights$/, renderInsights],
   [/^#\/scan$/, renderScan],
   [/^#\/review$/, renderReview],
+  [/^#\/new$/, () => { state.draft = emptyDraft(); persistDraft(); location.replace('#/review'); }],
   [/^#\/library$/, renderLibrary],
   [/^#\/food\/(.+)$/, renderFood],
   [/^#\/label\/(.+)$/, renderLabel],
   [/^#\/settings$/, renderSettings],
 ];
 
+const TAB_FOR = { today: 'today', day: 'today', add: 'today', entry: 'today', quick: 'today', insights: 'insights', library: 'library', food: 'library', label: 'library', scan: 'library', review: 'library', new: 'library', settings: 'settings' };
+
 function route() {
-  const hash = location.hash || '#/scan';
+  const hash = location.hash || '#/today';
   for (const [re, fn] of routes) {
     const m = hash.match(re);
     if (m) {
-      $$('.tabbar a').forEach(a => a.classList.toggle('active', hash.startsWith(a.getAttribute('href').split('/').slice(0, 2).join('/'))));
+      const tab = TAB_FOR[hash.split('/')[1]];
+      $$('.tabbar a').forEach(a => a.classList.toggle('active', a.dataset.tab === tab));
       window.scrollTo(0, 0);
+      newNav();
       fn(...m.slice(1).map(decodeURIComponent));
       return;
     }
   }
-  location.hash = '#/scan';
+  location.hash = '#/today';
 }
 
 // ---------------------------------------------------------------------------
@@ -169,7 +107,9 @@ function route() {
 const scanState = { photos: [], hint: '', busy: false };
 
 async function renderScan() {
+  const stale = navGuard();
   const saved = await db.kvGet('draft');
+  if (stale()) return;
   const s = state.settings;
   view().innerHTML = `
     <h1>New food</h1>
@@ -231,14 +171,16 @@ async function renderScan() {
 const SOURCE_LABEL = { label: 'label', ingredients: 'ingredients', manual: 'you' };
 
 async function renderReview() {
+  const stale = navGuard();
   if (!state.draft) state.draft = await db.kvGet('draft');
+  if (stale()) return;
   if (!state.draft) { location.hash = '#/scan'; return; }
   const d = state.draft;
   const p = d.label_panel;
   const root = freshView();
   root.innerHTML = `
-    <h1>${d.id ? 'Edit food' : 'Check what was read'}</h1>
-    <p class="muted">Compare everything with the package and fix anything misread. The numbers below update as you type.</p>
+    <h1>${d.id ? 'Edit food' : d.photos?.length ? 'Check what was read' : 'New food'}</h1>
+    <p class="muted">${d.photos?.length || d.id ? 'Compare everything with the package and fix anything misread. The numbers below update as you type.' : 'Type the values per 100 g, for example from a food composition table. Put where they came from in the notes.'}</p>
 
     ${d.unreadable?.length ? `<div class="banner warn"><b>Hard to read:</b><ul>${d.unreadable.map(u => `<li>${esc(u)}</li>`).join('')}</ul></div>` : ''}
     ${[...(d.existingPhotos || []).map(path => `<img data-photo="${esc(path)}" alt="">`), ...d.photos.map(ph => `<img src="${dataUrl(ph)}" alt="">`)].length ? `
@@ -536,12 +478,15 @@ async function loadPhotos() {
 let libraryQuery = '';
 
 async function renderLibrary() {
+  const stale = navGuard();
   const foods = await db.allFoods();
   const q = libraryQuery.toLowerCase();
   const list = foods.filter(f => !q || [f.name, f.brand, f.name_original].join(' ').toLowerCase().includes(q));
   const last = await db.kvGet('lastSync');
+  if (stale()) return;
   view().innerHTML = `
-    <h1>Library</h1>
+    <h1>Foods</h1>
+    <a class="btn primary" href="#/scan">Scan a label</a>
     <div class="row gap center-v">
       <input type="search" id="search" class="grow" placeholder="Search ${foods.length} foods" value="${esc(libraryQuery)}">
       <button class="btn small" id="sync-now">Sync</button>
@@ -572,20 +517,15 @@ async function renderLibrary() {
   });
 }
 
-function download(blob, filename) {
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url; a.download = filename;
-  document.body.appendChild(a); a.click(); a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 10000);
-}
 
 // ---------------------------------------------------------------------------
 // Food detail
 // ---------------------------------------------------------------------------
 
 async function renderFood(id) {
+  const stale = navGuard();
   const food = await db.getFood(id);
+  if (stale()) return;
   if (!food) { view().innerHTML = '<p>Food not found.</p><a href="#/library">Back to library</a>'; return; }
   const values = NUTRIENTS.filter(n => food.per100g[n.key] !== null && food.per100g[n.key] !== undefined);
   const missing = REQUIRED.filter(k => food.per100g[k] === null || food.per100g[k] === undefined);
@@ -595,7 +535,8 @@ async function renderFood(id) {
     <p class="muted">${esc([food.brand, food.name_original].filter(Boolean).join(' · '))}</p>
     ${missing.length ? `<div class="banner warn">Missing ${missing.map(k => NUTRIENT_BY_KEY[k].label.toLowerCase()).join(', ')}. Edit the food to add ${missing.length > 1 ? 'them' : 'it'}.</div>` : ''}
     <div class="row gap">
-      <a class="btn primary grow" href="#/label/${encodeURIComponent(food.id)}">Make label image</a>
+      <button class="btn primary grow" id="log-it">Log it</button>
+      <a class="btn" href="#/label/${encodeURIComponent(food.id)}">Label image</a>
       <button class="btn" id="edit">Edit</button>
     </div>
     <section class="card">
@@ -614,6 +555,7 @@ async function renderFood(id) {
   `;
   if (food.checks?.length) renderChecks(food.checks);
   loadPhotos();
+  $('#log-it').onclick = () => { setAddQuery(food.name); location.hash = `#/add/${localToday()}`; };
   $('#edit').onclick = async () => {
     state.draft = draftFromFood(food);
     await db.kvSet('draft', state.draft);
@@ -632,7 +574,9 @@ async function renderFood(id) {
 // ---------------------------------------------------------------------------
 
 async function renderLabel(id) {
+  const stale = navGuard();
   const food = await db.getFood(id);
+  if (stale()) return;
   if (!food) { location.hash = '#/library'; return; }
   const options = [{ label: '100 g', grams: 100 }, ...(food.servings || [])];
   const missing = REQUIRED.filter(k => food.per100g[k] === null || food.per100g[k] === undefined);
@@ -727,6 +671,8 @@ function renderSettings() {
       <label class="check-row"><input type="checkbox" id="storePhotos" ${s.storePhotos ? 'checked' : ''}> Also save label photos to the repo</label>
     </section>
 
+    <div id="tracker-settings"></div>
+
     <section class="card">
       <h2>This phone</h2>
       <button class="btn small danger-outline" id="reset">Clear local copy</button>
@@ -763,11 +709,12 @@ function renderSettings() {
       runSync({ quiet: true });
     } catch (e) { out.textContent = e.message; }
   };
+  renderTrackerSettings($('#tracker-settings'));
   $('#reset').onclick = async () => {
     if (!confirm('Clear the library from this phone? Unsynced changes will be lost.')) return;
-    await db.resetLocal(); await db.kvDel('lastSync');
+    await db.resetLocal();
     toast('Local copy cleared');
-    updatePendingBadge();
+    updateStatusUI();
   };
 }
 
@@ -777,8 +724,22 @@ function renderSettings() {
 
 window.addEventListener('hashchange', () => { freshView(); route(); });
 window.addEventListener('online', () => runSync({ quiet: true }));
+window.addEventListener('offline', () => updateStatusUI());
+// Try to send waiting changes when the app goes to the background.
+document.addEventListener('visibilitychange', async () => {
+  if (document.visibilityState === 'hidden' && (await db.pendingCount())) runSync({ quiet: true });
+});
+// Every local change is saved to GitHub a moment later.
+db.onLocalChange(() => { updateStatusUI(); scheduleSync(); });
+// After a sync brings in changes from another device, refresh read-only screens.
+onSynced(() => {
+  const busy = document.activeElement && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName);
+  const h = location.hash || '#/today';
+  if (!busy && !document.querySelector('dialog[open]') && /^#\/(today|day|insights|library)/.test(h)) { freshView(); route(); }
+});
 
+db.requestPersistence();
 route();
-updatePendingBadge();
+updateStatusUI();
 if (navigator.onLine) runSync({ quiet: true });
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(() => {});

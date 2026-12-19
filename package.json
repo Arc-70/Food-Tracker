@@ -1,6 +1,7 @@
 {
   "name": "food-label-maker",
   "private": true,
+  "type": "module",
   "description": "Turns Thai, English or Chinese food labels into MacroFactor-ready nutrition labels.",
   "scripts": {
     "test": "node --test tests/*.test.mjs",
