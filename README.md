@@ -8,8 +8,8 @@ your data kept in your own private GitHub repo. It has two parts:
   foods, USDA and Japan's food composition table, or quick-add numbers.
 - **Screens:** Dashboard (week of macros, expenditure, weight, habits, today's
   nutrients), Food log (week strip and an hour-by-hour log), **+** (food,
-  barcode, quick add, weigh-in, label scan), Strategy (goal, targets, suggested
-  calories from your expenditure), More (your foods, label scanner, settings,
+  barcode, quick add, weigh-in, label scan), Strategy (goals, macro programs,
+  weekly check-ins), More (your foods, label scanner, settings,
   theme). Dark theme by default; light or "follow the phone" in More.
 - **Label maker:** turns a food package's label (Thai, English or Chinese)
 into a clean English **Nutrition Facts** image that MacroFactor's label scanner
@@ -131,6 +131,41 @@ from MacroFactor's own number was about 4 kcal a day.
 so imported days show as one "imported total" entry. If you log a day here that
 is also in the export, both count.
 
+## Strategy
+
+Follows MacroFactor's published rules (its help centre), with the user's own
+program as a check: from 1,669 kcal expenditure, a 0.52%/week loss goal from
+59.09 kg, Balanced and Moderate protein at 161 cm, the maths gives 1,331 kcal,
+118 P, 44 F, 115 C against MacroFactor's 1,329 / 118 / 44 / 114. Given
+MacroFactor's 1,329 kcal, the macros match exactly (`tests/strategy.test.mjs`).
+
+- **Goals:** lose, maintain or gain. The rate is a % of body weight per week,
+  so the kg amount shrinks as weight changes. Calories = expenditure ± rate ×
+  7,700 kcal/kg ÷ 7. Maintain: expenditure within 0.7 kg of the goal weight,
+  otherwise a 0.15%/week nudge back. Start and end weights are the trend
+  weight on those days. Goal history, edit, reopen previous.
+- **Programs:** Coached (diet type, calorie floor, training, weekly shifting,
+  protein level), Collaborative (your protein, carb/fat split and shifts; no
+  floor), Manual (your numbers, never changed). Targets can differ by weekday;
+  the food log and dashboard use each day's target.
+- **Coached macros:** protein first, then fat and carbs. Fat never under
+  (height − 150) × 0.5 + 30 g. Balanced: fat 30% of calories. Low-carb: carbs
+  ≤ 30% of calories and ≤ 200 g. The weekly total stays fixed when shifting.
+- **Check-in:** weekly on a day you choose. Flags partly logged and unlogged
+  days (you can mark a fast as 0 kcal), checks your weigh-ins, then proposes new
+  targets. Goal changes apply in full; expenditure changes move halfway, so a
+  week of water weight doesn't swing your calories. A new program starts
+  straight from the current expenditure.
+- **Trend weight for goals:** MacroFactor's own trend from the import, then
+  continued with new weigh-ins. MacroFactor's trend fills gaps using later
+  weigh-ins, so it can differ from the expenditure formula's trend, which
+  never looks ahead.
+- **Estimates** (MacroFactor doesn't publish these): protein per level
+  (1.6 / 2.0 / 2.2 / 2.6 g/kg with lifting; ×0.9 cardio only, ×0.8 none), the
+  low-fat (20% fat) and keto (25 g carbs) splits, coached shifts (+10%), the
+  Low floor (800 kcal), the rate bands, and the check-in step (50%). All in
+  `js/strategy.js`.
+
 ## Food databases
 
 | Source | How | Licence |
@@ -196,7 +231,9 @@ npm test
 |---|---|
 | `js/app.js` | Router; label maker screens: scan, review, library, food, label image, settings |
 | `js/tracker.js` | Tracker screens: food log, add food, quick add, insights, tracker settings |
-| `js/home.js` | Dashboard, Strategy, More, the + menu, theme |
+| `js/home.js` | Dashboard, More, the + menu, theme |
+| `js/strategy.js` | Goal, program and check-in maths |
+| `js/strategyui.js` | Strategy screens: goals, program wizard, check-in |
 | `js/diary.js` | Month files, entries, merging, day totals, weigh-in checks |
 | `js/expenditure.js` | Weight trend and expenditure algorithm |
 | `js/insights.js` | Runs the algorithm over your log |

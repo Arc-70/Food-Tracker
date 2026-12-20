@@ -84,3 +84,10 @@ test('weigh-in sanity check catches typos and big jumps', () => {
   assert.match(weightWarning(70.5, 66.5), /above your trend/);
   assert.equal(weightWarning(66.9, 66.5), null);
 });
+
+test('a fasted day counts as 0 kcal; an empty day is skipped', async () => {
+  const { dayCalories, mergeDay } = await import('../js/diary.js');
+  assert.equal(dayCalories({ entries: {}, fasted: { value: true, updated_at: 't' } }), 0);
+  assert.equal(dayCalories({ entries: {} }), null);
+  assert.equal(mergeDay({ entries: {} }, { entries: {}, fasted: { value: true, updated_at: 'b' } }).fasted.value, true);
+});

@@ -15,6 +15,7 @@ import { offProduct, offToDraft } from './off.js';
 import { timeChart } from './charts.js';
 import { readXlsx } from './xlsx.js';
 import { importMacroFactor } from './mfimport.js';
+import { targetsFor, displayTrend } from './strategy.js';
 
 const GOAL_KEYS = ['energy_kcal', 'protein_g', 'fat_g', 'carbs_g', 'fiber_g', 'sodium_mg'];
 const num = v => { const n = parseFloat(String(v ?? '').replace(',', '.')); return Number.isFinite(n) ? n : null; };
@@ -68,7 +69,7 @@ export async function renderDay(date = localToday()) {
   const week = await daysData(Array.from({ length: 7 }, (_, i) => addDays(start, i)));
   const day = week.find(w => w.date === date).day;
   const doc = await profileDoc();
-  const goals = doc.goals || {};
+  const goals = targetsFor(doc, date);
   if (stale()) return;
   const root = freshView();
   const entries = liveEntries(day);
@@ -108,7 +109,7 @@ export async function renderDay(date = localToday()) {
         const t = dayTotals(wd).totals.energy_kcal;
         const future = d > today;
         return `<a class="wday ${d === date ? 'on' : ''} ${d === today ? 'today' : ''} ${future ? 'future' : ''}" ${future ? '' : `href="#/day/${d}"`}>
-          ${ring(goals.energy_kcal ? t / goals.energy_kcal : 0)}
+          ${(g => ring(g ? t / g : 0))(targetsFor(doc, d).energy_kcal)}
           <span class="wday-n">${Number(d.slice(8))}</span><span class="wday-w">${WD[i]}</span>
           ${liveEntries(wd).length ? '<i class="dot"></i>' : ''}
         </a>`;
@@ -128,6 +129,7 @@ export async function renderDay(date = localToday()) {
     <div class="day-chips">
       <button class="chip" id="weigh">${weight === null ? 'Weigh in' : `Weight ${weight.toFixed(1)} kg`}</button>
       ${entries.length ? `<label class="chip check-chip"><input type="checkbox" id="partial" ${day.partial?.value ? 'checked' : ''}> Not fully logged</label>` : ''}
+      ${!entries.length && date <= today ? `<label class="chip check-chip"><input type="checkbox" id="fasted" ${day.fasted?.value ? 'checked' : ''}> Fasted (0 kcal)</label>` : ''}
     </div>
     <p class="muted tiny fs-line">${GOAL_KEYS.slice(4).map(k => `${NUTRIENT_BY_KEY[k].label} ${NUTRIENT_BY_KEY[k].unit === 'mg' ? kcal(totals[k]) : round(totals[k], 1)}${goals[k] ? `/${goals[k]}` : ''} ${NUTRIENT_BY_KEY[k].unit}${missing.has(k) && entries.length ? '*' : ''}`).join(' · ')}</p>
 
@@ -154,6 +156,11 @@ export async function renderDay(date = localToday()) {
     const value = ev.target.checked;
     await db.updateMonth(monthOf(date), m => { m.days[date].partial = { value, updated_at: nowIso() }; return m; });
     toast(value ? 'Left out of the expenditure estimate' : 'Counted in the expenditure estimate');
+  });
+  $('#fasted')?.addEventListener('change', async ev => {
+    const value = ev.target.checked;
+    await db.updateMonth(monthOf(date), m => { (m.days[date] ||= { entries: {}, weight: null, partial: null }).fasted = { value, updated_at: nowIso() }; return m; });
+    toast(value ? 'Counted as a 0 kcal day' : 'Unlogged: left out of the estimate');
   });
   // Start the timeline near now (or the first entry) instead of at 6 AM.
   const focusHour = date === today ? new Date().getHours() - 1 : [...byHour.keys()][0];
@@ -206,9 +213,8 @@ export async function trendBefore(date) {
   const months = await db.allMonths();
   const weights = [];
   for (const m of months) for (const [d, day] of Object.entries(m.days)) if (d < date && day.weight?.kg) weights.push([d, day.weight.kg]);
-  weights.sort((a, b) => a[0].localeCompare(b[0]));
-  const t = trendWeights(weights.map(([, kg]) => ({ weight_kg: kg })));
-  return t.length ? t[t.length - 1] : null;
+  const mf = await db.getDoc('mfHistory');
+  return displayTrend(mf?.trend, Object.fromEntries(weights), addDays(date, -1));
 }
 
 // ---------------------------------------------------------------------------

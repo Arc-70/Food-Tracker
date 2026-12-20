@@ -4,13 +4,13 @@
 // are large and rarely change, so they're served from the cache once
 // downloaded (a new CACHE name refreshes them).
 
-const CACHE = 'flm-v5';
+const CACHE = 'flm-v6';
 const SHELL = [
   './', './index.html', './css/app.css', './manifest.webmanifest',
   './js/app.js', './js/schema.js', './js/nutrition.js', './js/gemini.js',
   './js/label.js', './js/github.js', './js/store.js', './js/images.js',
   './js/ui.js', './js/ctx.js', './js/diary.js', './js/expenditure.js', './js/insights.js',
-  './js/tracker.js', './js/home.js', './js/sources.js', './js/databases.js', './js/off.js', './js/charts.js', './js/xlsx.js', './js/mfimport.js',
+  './js/tracker.js', './js/home.js', './js/strategy.js', './js/strategyui.js', './js/sources.js', './js/databases.js', './js/off.js', './js/charts.js', './js/xlsx.js', './js/mfimport.js',
   './icons/icon.svg', './icons/icon-192.png', './icons/icon-512.png',
 ];
 

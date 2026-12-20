@@ -126,11 +126,14 @@ function newer(a, b) {
 export function mergeDay(a = {}, b = {}) {
   const entries = { ...(a.entries || {}) };
   for (const [id, e] of Object.entries(b.entries || {})) entries[id] = newer(entries[id], e);
-  return {
+  const out = {
     entries,
     weight: newer(a.weight || null, b.weight || null),
     partial: newer(a.partial || null, b.partial || null),
   };
+  const fasted = newer(a.fasted || null, b.fasted || null);
+  if (fasted) out.fasted = fasted;
+  return out;
 }
 
 export function mergeMonth(a, b) {
@@ -143,12 +146,13 @@ export function mergeMonth(a, b) {
 
 // --- Data for the expenditure estimate --------------------------------------
 
-// A day counts as logged when it has food entries and isn't marked partial.
+// A day counts as logged when it has food entries (or is marked as a fast)
+// and isn't marked partial.
 // Days without food are skipped by the formula, never counted as zero.
 export function dayCalories(day) {
   if (day?.partial?.value) return null;
   const entries = liveEntries(day);
-  if (!entries.length) return null;
+  if (!entries.length) return day?.fasted?.value ? 0 : null; // a fasting day counts as 0 kcal eaten
   return entries.reduce((s, e) => s + (e.nutrients?.energy_kcal || 0), 0);
 }
 

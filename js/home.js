@@ -5,9 +5,10 @@ import * as db from './store.js';
 import { state, saveSettings, runSync } from './ctx.js';
 import { $, $$, esc, toast, freshView, kcal, round, inputVal, navGuard } from './ui.js';
 import { liveEntries, dayTotals } from './diary.js';
-import { addDays, localToday, KCAL_PER_KG } from './expenditure.js';
+import { addDays, localToday } from './expenditure.js';
 import { computeExpenditure, recentAverage } from './insights.js';
 import { profileDoc, daysData, MACROS, openWeighIn, requestBarcodeScan } from './tracker.js';
+import { targetsFor, displayTrend, goalProgress } from './strategy.js';
 
 const num = v => { const n = parseFloat(String(v ?? '').replace(',', '.')); return Number.isFinite(n) ? n : null; };
 const WD1 = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
@@ -46,13 +47,15 @@ export async function renderDashboard() {
   const today = localToday();
   const months = await db.allMonths();
   const doc = await profileDoc();
+  const mf = await db.getDoc('mfHistory');
   const result = computeExpenditure(months, doc);
   const start = weekStart(today);
   const week = await daysData(Array.from({ length: 7 }, (_, i) => addDays(start, i)));
   const last30 = await daysData(Array.from({ length: 30 }, (_, i) => addDays(today, i - 29)));
   if (stale()) return;
   const root = freshView();
-  const goals = doc.goals || {};
+  const tg = d => targetsFor(doc, d);
+  const goals = tg(today);
   const goal = doc.goal || null;
   if (!weekSel || weekSel < start || weekSel > addDays(start, 6)) weekSel = today;
 
@@ -62,7 +65,9 @@ export async function renderDashboard() {
   const last7 = Array.from({ length: 7 }, (_, i) => addDays(today, i - 7)); // the 7 days before today
   const bySeries = Object.fromEntries(series.map(r => [r.date, r]));
   const expVals = last7.map(d => bySeries[d]?.expenditure ?? null);
-  const trendVals = last7.map(d => bySeries[d]?.trend ?? null);
+  const trendOn = d => displayTrend(mf?.trend, result.weights, d);
+  const trendVals = [...last7.slice(1), today].map(trendOn);
+  const trendNow = trendOn(today);
   const intake = result.calories ? recentAverage(result.calories, 7, today) : null;
   const avgExp = expVals.filter(v => v !== null);
   const balance = intake && avgExp.length ? intake.avg - avgExp.reduce((a, b) => a + b, 0) / avgExp.length : null;
@@ -70,11 +75,11 @@ export async function renderDashboard() {
   // Weekly nutrition: grouped bars per day (calories, protein, fat, carbs) as a share of target.
   const totalsFor = d => dayTotals(week.find(w => w.date === d)?.day).totals;
   const selTotals = totalsFor(weekSel);
-  const hasGoals = MACROS.some(m => goals[m.key]);
+  const hasGoals = MACROS.some(m => goals[m.key] || tg(weekSel)[m.key]);
   const cols = week.map(({ date: d, day }, i) => {
     const t = dayTotals(day).totals;
     const bars = MACROS.map(m => {
-      const g = goals[m.key];
+      const g = tg(d)[m.key];
       const frac = g ? t[m.key] / g : 0;
       const shown = weekMode === 'consumed' ? Math.min(frac, 1.25) : Math.max(0, 1 - frac);
       return `<span class="wb" style="--h:${(shown / 1.25) * 100}%;--c:${m.color}"></span>`;
@@ -95,11 +100,8 @@ export async function renderDashboard() {
   const todayDay = week.find(w => w.date === today)?.day;
   const nutrientTiles = ['energy_kcal', 'protein_g', 'fat_g', 'carbs_g', 'fiber_g', 'sodium_mg', 'sugar_g', 'sat_fat_g', 'potassium_mg', 'calcium_mg'];
 
-  let goalPct = null;
-  if (goal?.weight_kg && goal?.start_weight_kg && cur?.trend) {
-    const span = goal.start_weight_kg - goal.weight_kg;
-    goalPct = span ? Math.max(0, Math.min(100, ((goal.start_weight_kg - cur.trend) / span) * 100)) : 100;
-  }
+  const gp = goalProgress(goal, trendNow);
+  const goalPct = gp === null ? null : gp * 100;
 
   root.innerHTML = `
     <header class="page-head"><h1>Dashboard</h1></header>
@@ -115,7 +117,7 @@ export async function renderDashboard() {
         <div class="wk-side">
           <div class="muted tiny">${weekSel === today ? 'Today' : esc(new Date(`${weekSel}T12:00:00`).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric' }))} · ${weekMode === 'consumed' ? 'eaten' : 'left'}</div>
           ${MACROS.map(m => {
-            const g = goals[m.key]; const v = selTotals[m.key];
+            const g = tg(weekSel)[m.key]; const v = selTotals[m.key];
             const shown = weekMode === 'consumed' ? v : (g ? g - v : null);
             return `<div class="wk-stat"><i class="key-sq" style="--c:${m.color}"></i><b>${fmt(m, shown)}</b> <span class="muted tiny">${m.unit === 'kcal' ? 'kcal' : `g ${m.label.toLowerCase()}`}</span></div>`;
           }).join('')}
@@ -135,7 +137,7 @@ export async function renderDashboard() {
       <a class="tile" href="#/insights">
         <div class="tile-title">Weight trend</div><div class="tile-sub">Last 7 days</div>
         ${sparkline(trendVals, 'var(--series-2)')}
-        <div class="tile-val">${cur?.trend ? cur.trend.toFixed(1) : '—'} <span>kg</span></div>
+        <div class="tile-val">${trendNow ? trendNow.toFixed(1) : '—'} <span>kg</span></div>
       </a>
       <a class="tile" href="#/insights">
         <div class="tile-title">Energy balance</div><div class="tile-sub">Last 7 days, logged days</div>
@@ -198,105 +200,6 @@ export async function renderDashboard() {
   const weigh = () => openWeighIn(today, todayDay?.weight?.kg ?? null, () => renderDashboard());
   $('#dash-weigh').onclick = weigh;
   $('#dash-weigh2').onclick = weigh;
-}
-
-// ---------------------------------------------------------------------------
-// Strategy: goal and targets
-// ---------------------------------------------------------------------------
-
-export async function renderStrategy() {
-  const stale = navGuard();
-  const months = await db.allMonths();
-  const doc = await profileDoc();
-  if (stale()) return;
-  const root = freshView();
-  const result = computeExpenditure(months, doc);
-  const today = localToday();
-  const cur = (result.series || []).filter(r => r.date <= today).at(-1);
-  const goals = doc.goals || {};
-  const goal = doc.goal || {};
-  const rate = goal.rate_kg_week ?? null;
-  const suggestion = cur && rate !== null ? Math.round((cur.expenditure + (rate * KCAL_PER_KG) / 7) / 5) * 5 : null;
-  const weeksLeft = goal.weight_kg && cur?.trend && rate ? (goal.weight_kg - cur.trend) / rate : null;
-  const eta = weeksLeft && weeksLeft > 0 ? addDays(today, Math.round(weeksLeft * 7)) : null;
-
-  const macroRow = m => `<div class="tgt-row"><i class="key-sq" style="--c:${m.color}"></i><span class="grow">${m.label}</span><b>${goals[m.key] ?? '—'}</b> <span class="muted tiny">${m.unit}</span></div>`;
-
-  root.innerHTML = `
-    <header class="page-head"><h1>Strategy</h1></header>
-
-    <section class="card">
-      <h2>Goal</h2>
-      <div class="goal-stats">
-        <div><b>${goal.weight_kg ? Number(goal.weight_kg).toFixed(1) : '—'}</b><span>goal kg</span></div>
-        <div><b>${rate === null ? '—' : `${rate > 0 ? '+' : ''}${round(rate, 2)}`}</b><span>kg / week</span></div>
-        <div><b>${cur?.trend ? cur.trend.toFixed(1) : '—'}</b><span>trend kg now</span></div>
-      </div>
-      ${eta ? `<p class="muted small">At this rate you'd reach ${Number(goal.weight_kg).toFixed(1)} kg around <b>${esc(new Date(`${eta}T12:00:00`).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }))}</b>.</p>` : ''}
-      ${goal.start_date ? `<p class="muted tiny">Started ${esc(goal.start_date)} at ${round(goal.start_weight_kg, 1)} kg.</p>` : ''}
-      <details ${goal.weight_kg ? '' : 'open'}><summary class="small">Edit goal</summary>
-        <div class="row gap">
-          <label class="field grow">Goal weight (kg)<input id="g-weight" inputmode="decimal" value="${inputVal(goal.weight_kg)}"></label>
-          <label class="field grow">Rate (kg/week)<input id="g-rate" inputmode="decimal" value="${inputVal(rate)}" placeholder="e.g. -0.3"></label>
-        </div>
-        <p class="muted tiny">Negative to lose, positive to gain, 0 to maintain. Saving starts the goal from today's trend weight.</p>
-        <button class="btn small" id="save-goal">Save goal</button>
-      </details>
-    </section>
-
-    <section class="card">
-      <h2>Daily targets</h2>
-      <div class="tgt-list">${MACROS.map(macroRow).join('')}
-        <div class="tgt-row"><i class="key-sq" style="--c:var(--muted)"></i><span class="grow">Fiber</span><b>${goals.fiber_g ?? '—'}</b> <span class="muted tiny">g</span></div>
-        <div class="tgt-row"><i class="key-sq" style="--c:var(--muted)"></i><span class="grow">Sodium limit</span><b>${goals.sodium_mg ?? '—'}</b> <span class="muted tiny">mg</span></div>
-      </div>
-      ${goals.energy_kcal && goals.protein_g !== undefined ? `<p class="muted tiny">Macros give ${kcal(4 * (goals.protein_g || 0) + 9 * (goals.fat_g || 0) + 4 * (goals.carbs_g || 0))} kcal (4/9/4 per g).</p>` : ''}
-      <details><summary class="small">Edit targets</summary>
-        <div class="quick-grid">
-          ${['energy_kcal', 'protein_g', 'fat_g', 'carbs_g', 'fiber_g', 'sodium_mg'].map(k => `<label class="field">${NUTRIENT_BY_KEY[k].label} (${NUTRIENT_BY_KEY[k].unit})${k === 'sodium_mg' ? ' limit' : ''}<input data-goal="${k}" inputmode="decimal" value="${inputVal(goals[k])}"></label>`).join('')}
-        </div>
-        <button class="btn small" id="save-goals">Save targets</button>
-      </details>
-    </section>
-
-    <section class="card">
-      <h2>Suggested calories</h2>
-      ${suggestion === null
-        ? `<p class="muted">${cur ? 'Set a goal rate above to get a suggestion.' : esc(result.error || 'Log food and weigh-ins to get an expenditure estimate.')}</p>`
-        : `<p>Expenditure <b>${kcal(cur.expenditure)}</b> ${rate < 0 ? '−' : '+'} ${kcal(Math.abs((rate * KCAL_PER_KG) / 7))} for ${round(Math.abs(rate), 2)} kg/week = <b>${kcal(suggestion)} kcal/day</b>.</p>
-           ${suggestion < 1200 ? '<p class="small warn-text">That\'s very low. A slower rate is easier to keep up and keeps more muscle.</p>' : ''}
-           <p class="muted small">Applying keeps your protein and fat targets and sets carbs to fill the rest.</p>
-           <button class="btn primary small" id="apply-sugg">Use ${kcal(suggestion)} kcal</button>`}
-      <p class="muted tiny">Uses ${KCAL_PER_KG.toLocaleString()} kcal per kg, the same as the expenditure estimate. Re-check weekly as the estimate moves.</p>
-    </section>
-  `;
-
-  const saveDoc = async patch => db.setDoc('profile', { ...(await profileDoc()), ...patch });
-  $('#save-goal').onclick = async () => {
-    const weight_kg = num($('#g-weight').value);
-    const rate_kg_week = num($('#g-rate').value);
-    if (weight_kg === null || rate_kg_week === null) { toast('Enter a goal weight and a rate.'); return; }
-    await saveDoc({ goal: { weight_kg, rate_kg_week, start_date: today, start_weight_kg: cur?.trend ?? null } });
-    toast('Goal saved');
-    renderStrategy();
-  };
-  $('#save-goals').onclick = async () => {
-    const g = { ...(await profileDoc()).goals };
-    $$('[data-goal]').forEach(i => { g[i.dataset.goal] = num(i.value); });
-    await saveDoc({ goals: g });
-    toast('Targets saved');
-    renderStrategy();
-  };
-  $('#apply-sugg')?.addEventListener('click', async () => {
-    const g = { ...(await profileDoc()).goals };
-    g.energy_kcal = suggestion;
-    if (g.protein_g !== null && g.protein_g !== undefined && g.fat_g !== null && g.fat_g !== undefined) {
-      g.carbs_g = Math.max(0, Math.round((suggestion - 4 * g.protein_g - 9 * g.fat_g) / 4));
-    }
-    await saveDoc({ goals: g });
-    toast('Targets updated');
-    renderStrategy();
-  });
 }
 
 // ---------------------------------------------------------------------------
