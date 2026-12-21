@@ -44,7 +44,10 @@ async function startProgram(program, today, extra = {}) {
   const next = { ...program, created: today, from: today };
   let history = doc.program_history || [];
   if (doc.program?.days?.length === 7 && doc.program.from !== today) history = [{ ...doc.program, to: addDays(today, -1) }, ...history].slice(0, 100);
-  await saveDoc({ program: next, program_history: history, ...extra });
+  // Pin the check-in day so a new program never moves it.
+  const checkin = { ...(doc.checkin || {}), ...(extra.checkin || {}) };
+  if (checkin.day === undefined || checkin.day === null) checkin.day = doc.program?.created ? weekdayIndex(doc.program.created) : weekdayIndex(today);
+  await saveDoc({ program: next, program_history: history, ...extra, checkin });
 }
 
 function dayBlocks(days, today) {
@@ -102,7 +105,7 @@ export async function renderStrategy() {
       ${g ? '<a class="chip" href="#/goal/edit">Edit goal</a>' : ''}
       <a class="chip" href="#/program/new">New program</a>
       ${program ? '<a class="chip" href="#/program/edit">Edit program</a>' : ''}
-      ${program && program.style !== 'manual' ? '<button class="chip" id="ci-day">Check-in day</button>' : ''}
+      ${program && program.style !== 'manual' ? '<a class="chip" href="#/checkin-day">Change check-in day</a>' : ''}
     </div>
 
     ${ci ? `
@@ -164,7 +167,6 @@ export async function renderStrategy() {
       </div>
       <button class="btn small" id="save-fixed">Save</button>
     </section>
-    <dialog id="ci-sheet" class="sheet"></dialog>
   `;
 
   $('#save-fixed').onclick = async () => {
@@ -179,24 +181,6 @@ export async function renderStrategy() {
     await saveDoc({ goal: goalBack, goal_history: history.slice(1) });
     goalWizard = { mode: 'edit', step: 'after' };
     location.hash = '#/goal/edit';
-  });
-  $('#ci-day')?.addEventListener('click', () => {
-    const dlg = $('#ci-sheet');
-    const curDay = doc.checkin?.day ?? weekdayIndex(program.created || today);
-    dlg.innerHTML = `<h2>Check-in day</h2><p class="muted small">Pick the day you want to review the week.</p>
-      <div class="choices">${WEEKDAYS.map((w, i) => `<label class="choice"><input type="radio" name="cid" value="${i}" ${i === curDay ? 'checked' : ''}><span>${w}</span></label>`).join('')}</div>
-      <div class="row gap"><button class="btn" id="cid-cancel">Cancel</button><button class="btn primary" id="cid-save">Save</button></div>`;
-    $('#cid-cancel').onclick = () => dlg.close();
-    $('#cid-save').onclick = async () => {
-      const day = Number($('input[name=cid]:checked').value);
-      const d2 = await profileDoc();
-      // Keep the next check-in from jumping more than a week away.
-      const last = d2.checkin?.last_date || null;
-      await saveDoc({ checkin: { ...(d2.checkin || {}), day, last_date: last } });
-      dlg.close();
-      renderStrategy();
-    };
-    dlg.showModal();
   });
 }
 
@@ -595,6 +579,41 @@ export async function renderProgramSummary() {
     ${designNotes(p, c)}
     ${dayBlocks(p.days, c.today)}
     <p class="muted tiny">Some numbers here are estimates where MacroFactor doesn't publish its formula: protein per level, the low-fat and keto splits, the size of calorie shifts, and how far each check-in moves (${Math.round(CHECKIN_SMOOTHING * 100)}% of an expenditure change).</p>`;
+}
+
+// ---------------------------------------------------------------------------
+// Check-in day (Strategy > Change check-in day)
+// ---------------------------------------------------------------------------
+
+export async function renderCheckinDay() {
+  const stale = navGuard();
+  const doc = await profileDoc();
+  if (stale()) return;
+  const root = freshView();
+  const today = localToday();
+  const program = doc.program?.days?.length === 7 ? doc.program : null;
+  if (!program || program.style === 'manual') { location.replace('#/strategy'); return; }
+  const current = doc.checkin?.day ?? weekdayIndex(program.created || today);
+  let pick = current;
+  root.innerHTML = `
+    <header class="page-head"><a class="icon-btn" href="#/strategy">Cancel</a><h1 class="grow center">Check-in day</h1>
+      <button class="icon-btn accent" id="cid-save" aria-label="Save">✓</button></header>
+    <p class="muted">Each week on this day, you review your progress and get updated targets.</p>
+    <div class="choices">${WEEKDAYS.map((w, i) => `<label class="choice"><input type="radio" name="cid" value="${i}" ${i === current ? 'checked' : ''}><span><b>${w}</b>${i === current ? '<small>Current</small>' : ''}</span></label>`).join('')}</div>
+    <p class="small" id="cid-next"></p>
+    <p class="muted small">Changing your check-in day won't reset your goal progress or change your program.</p>`;
+  const show = () => {
+    const n = nextCheckin({ ...(doc.checkin || {}), day: pick }, program, today);
+    $('#cid-next').innerHTML = n.due ? 'Your check-in would be ready <b>now</b>.' : `Next check-in: <b>${esc(niceDate(n.next))}</b> (${n.daysLeft} day${n.daysLeft === 1 ? '' : 's'}).`;
+  };
+  $$('input[name=cid]').forEach(r => r.addEventListener('change', () => { pick = Number(r.value); show(); }));
+  $('#cid-save').onclick = async () => {
+    const d = await profileDoc();
+    await saveDoc({ checkin: { ...(d.checkin || {}), day: pick } });
+    toast(`Check-in day: ${WEEKDAYS[pick]}`);
+    location.hash = '#/strategy';
+  };
+  show();
 }
 
 // ---------------------------------------------------------------------------

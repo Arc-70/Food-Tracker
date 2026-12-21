@@ -4,7 +4,7 @@
 // are large and rarely change, so they're served from the cache once
 // downloaded (a new CACHE name refreshes them).
 
-const CACHE = 'flm-v6';
+const CACHE = 'flm-v7';
 const SHELL = [
   './', './index.html', './css/app.css', './manifest.webmanifest',
   './js/app.js', './js/schema.js', './js/nutrition.js', './js/gemini.js',

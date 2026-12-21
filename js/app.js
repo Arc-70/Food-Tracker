@@ -9,7 +9,7 @@ import { state, saveSettings, github, runSync, scheduleSync, updateStatusUI, onS
 import { renderDay, renderAdd, renderEntry, renderQuick, renderInsights, renderTrackerSettings, setAddQuery } from './tracker.js';
 import { localToday } from './expenditure.js';
 import { renderDashboard, renderMore, openPlusSheet, applyTheme } from './home.js';
-import { renderStrategy, renderGoalWizard, renderGoalHistory, renderProgramWizard, renderProgramSummary, renderCheckin } from './strategyui.js';
+import { renderStrategy, renderGoalWizard, renderGoalHistory, renderProgramWizard, renderProgramSummary, renderCheckin, renderCheckinDay } from './strategyui.js';
 import './databases.js';
 import './off.js';
 
@@ -70,6 +70,7 @@ const routes = [
   [/^#\/program\/(new|edit)$/, renderProgramWizard],
   [/^#\/program\/summary$/, renderProgramSummary],
   [/^#\/checkin$/, renderCheckin],
+  [/^#\/checkin-day$/, renderCheckinDay],
   [/^#\/more$/, renderMore],
   [/^#\/today$/, () => renderDay(localToday())],
   [/^#\/day\/(\d{4}-\d{2}-\d{2})$/, renderDay],
@@ -87,7 +88,7 @@ const routes = [
   [/^#\/settings\/tracker$/, () => { renderSettings(); setTimeout(() => $('#tracker-settings')?.scrollIntoView(), 300); }],
 ];
 
-const TAB_FOR = { dashboard: 'dashboard', insights: 'dashboard', today: 'today', day: 'today', add: 'today', entry: 'today', quick: 'today', strategy: 'strategy', goal: 'strategy', program: 'strategy', checkin: 'strategy', more: 'more', library: 'more', food: 'more', label: 'more', scan: 'more', review: 'more', new: 'more', settings: 'more' };
+const TAB_FOR = { dashboard: 'dashboard', insights: 'dashboard', today: 'today', day: 'today', add: 'today', entry: 'today', quick: 'today', strategy: 'strategy', goal: 'strategy', program: 'strategy', checkin: 'strategy', 'checkin-day': 'strategy', more: 'more', library: 'more', food: 'more', label: 'more', scan: 'more', review: 'more', new: 'more', settings: 'more' };
 
 function route() {
   const hash = location.hash || '#/dashboard';

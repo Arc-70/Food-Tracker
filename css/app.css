@@ -480,3 +480,7 @@ input[type=range] { width: 100%; accent-color: var(--accent); margin: 10px 0; }
 .check-row input { width: 20px; height: 20px; accent-color: var(--accent); }
 .module h2 { margin-bottom: 4px; }
 .ci-change { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; font-size: 1.3rem; font-variant-numeric: tabular-nums; margin: 6px 0; }
+.icon-btn.accent { background: var(--accent); color: var(--accent-text); border: 0; font: inherit; font-size: 1.1rem; font-weight: 700; min-width: 40px; justify-content: center; }
+.page-head h1.center { font-size: 1.2rem; }
+.choice input, .check-row input { min-height: 0; padding: 0; margin: 0; border-radius: 50%; }
+.check-row input { border-radius: 4px; }
